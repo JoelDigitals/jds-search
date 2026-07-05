@@ -1,22 +1,26 @@
 from django.conf import settings
+from django.shortcuts import redirect
 
 
 SUBDOMAIN_CONFIG = {
     "main": {"name": "JDS Search", "template": "core/landing.html", "url_name": "landing"},
     "search": {"name": "JDS Search", "template": "core/landing.html", "url_name": "landing"},
-    "mail": {"name": "JDS Mail", "template": "mail_app/mail_subdomain.html", "url_name": "mail_home"},
-    "planner": {"name": "JDS Planer", "template": "planner/planner.html", "url_name": "planner_home"},
-    "marketplace": {"name": "JDS Marketplace", "template": "marketplace/marketplace.html", "url_name": "marketplace_home"},
-    "jdai": {"name": "JDAI", "template": "jdai/chat_subdomain.html", "url_name": "jdai_home"},
-    "insights": {"name": "JDS Insights", "template": "insights/insights.html", "url_name": "insights_home"},
-    "present": {"name": "JDS Present", "template": "present/present_home.html", "url_name": "present_home"},
-    "translate": {"name": "JDS Translate", "template": "core/translate.html", "url_name": "translate"},
-    "news": {"name": "JDS News", "template": "core/news.html", "url_name": "news"},
-    "notes": {"name": "JDS Notizen", "template": "notes/notes.html", "url_name": "notes_home"},
-    "maps": {"name": "JDS Maps", "template": "search/maps.html", "url_name": "maps_view"},
-    "ads": {"name": "JDS Ads", "template": "search/ads.html", "url_name": "ads_home"},
-    "api": {"name": "JDS API", "template": "api/docs.html", "url_name": "api_docs"},
+    "mail": {"name": "JDS Mail", "template": "mail_app/mail_subdomain.html", "url_name": "mail_home", "prefix": "/mail/"},
+    "planner": {"name": "JDS Planer", "template": "planner/planner.html", "url_name": "planner_home", "prefix": "/planner/"},
+    "marketplace": {"name": "JDS Marketplace", "template": "marketplace/marketplace.html", "url_name": "marketplace_home", "prefix": "/marketplace/"},
+    "jdai": {"name": "JDAI", "template": "jdai/chat_subdomain.html", "url_name": "jdai_home", "prefix": "/jdai/"},
+    "insights": {"name": "JDS Insights", "template": "insights/insights.html", "url_name": "insights_home", "prefix": "/insights/"},
+    "present": {"name": "JDS Present", "template": "present/present_home.html", "url_name": "present_home", "prefix": "/present/"},
+    "translate": {"name": "JDS Translate", "template": "core/translate.html", "url_name": "translate", "prefix": "/translate/"},
+    "news": {"name": "JDS News", "template": "core/news.html", "url_name": "news", "prefix": "/news/"},
+    "notes": {"name": "JDS Notizen", "template": "notes/notes.html", "url_name": "notes_home", "prefix": "/notes/"},
+    "maps": {"name": "JDS Maps", "template": "search/maps.html", "url_name": "maps_view", "prefix": "/search/maps/"},
+    "ads": {"name": "JDS Ads", "template": "search/ads.html", "url_name": "ads_home", "prefix": "/search/ads/"},
+    "api": {"name": "JDS API", "template": "api/docs.html", "url_name": "api_docs", "prefix": "/api/"},
 }
+
+# Always reachable regardless of subdomain restriction (auth flow, admin, static).
+SHARED_PATHS = ("/login/", "/register/", "/logout/", "/admin/", "/favicon.ico")
 
 
 def get_subdomain(host):
@@ -47,6 +51,10 @@ class SubdomainRoutingMiddleware:
             config = SUBDOMAIN_CONFIG[subdomain]
             request.jds_sub_only = True
             request.jds_sub_name = config["name"]
+
+            prefix = config.get("prefix")
+            if prefix and not request.path.startswith(prefix) and not request.path.startswith(SHARED_PATHS):
+                return redirect(prefix)
         else:
             request.jds_sub_only = False
             request.jds_sub_name = "JDS"
