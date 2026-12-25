@@ -20,12 +20,17 @@ SUBDOMAIN_CONFIG = {
 }
 
 # Always reachable regardless of subdomain restriction (auth flow, admin, static).
-SHARED_PATHS = ("/login/", "/register/", "/logout/", "/admin/", "/favicon.ico")
+SHARED_PATHS = (
+    "/login/", "/register/", "/logout/", "/admin/", "/favicon.ico", "/static/",
+    "/jdai/assist/", "/jdai/status/",
+)
+
+BASE_DOMAINS = ("lvh.me", "jds-search.de")
 
 
 def get_subdomain(host):
     host = host.lower().split(":")[0]
-    for known in ["lvh.me", "jds-search.de"]:
+    for known in BASE_DOMAINS:
         if host == known:
             return "main"
         if host.endswith("." + known):
@@ -54,6 +59,10 @@ class SubdomainRoutingMiddleware:
 
             prefix = config.get("prefix")
             if prefix and not request.path.startswith(prefix) and not request.path.startswith(SHARED_PATHS):
+                # Links to other JDS services leave the subdomain instead of looping back to it.
+                if request.path != "/" and host.lower().endswith(tuple("." + d for d in BASE_DOMAINS)):
+                    main_host = request.get_host()[len(subdomain) + 1:]
+                    return redirect(f"{request.scheme}://{main_host}{request.get_full_path()}")
                 return redirect(prefix)
         else:
             request.jds_sub_only = False

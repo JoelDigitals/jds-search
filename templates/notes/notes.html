@@ -1,23 +1,48 @@
 {% extends "base.html" %}{% block title %}Notizen – JDS{% endblock %}{% block content %}
 <div class="ios-section">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;"><h2>Notizen</h2><a href="{% url 'note_create' %}" class="ios-btn ios-btn-blue">+ Notiz</a></div>
+    <div class="page-head"><div><h1>{% if archived %}Archiv{% else %}Notizen{% endif %}</h1><p id="saveState">Änderungen werden automatisch gespeichert.</p></div>
+        <div class="page-actions"><form method="GET"><input type="search" name="q" value="{{ query }}" class="ios-input slim" placeholder="Notizen durchsuchen" aria-label="Notizen durchsuchen">{% if archived %}<input type="hidden" name="archive" value="1">{% endif %}</form>
+        <a href="{% if archived %}{% url 'notes_home' %}{% else %}?archive=1{% endif %}" class="ios-btn">{% if archived %}Zurück zu Notizen{% else %}Archiv{% endif %}</a></div></div>
+    {% if not archived %}<form method="POST" action="{% url 'note_create' %}" class="ios-card note-new">{% csrf_token %}
+        <input type="text" name="title" maxlength="300" placeholder="Titel" aria-label="Titel">
+        <textarea name="content" id="newNote" rows="2" placeholder="Neue Notiz schreiben" aria-label="Neue Notiz"></textarea>
+        <div class="assist-row"><button class="ios-btn ios-btn-blue ios-btn-sm">Speichern</button><button type="button" class="ios-btn ios-btn-sm" data-assist="note" data-from="#newNote"><svg class="ic"><use href="#i-ai"/></svg>Mit JDAI ordnen</button><span class="assist-info"></span></div>
+    </form>{% endif %}
     <div class="ios-notes-grid">
-        {% for note in notes %}<div class="ios-note" style="{% if note.color and note.color != '#ffffff' %}background:{{ note.color }};border-color:transparent;{% endif %}">
-            <form method="POST" action="{% url 'note_update' note.pk %}" style="flex:1;display:flex;flex-direction:column;">
-                {% csrf_token %}<input type="hidden" name="color" value="{{ note.color }}">
-                <input type="text" name="title" value="{{ note.title }}" placeholder="Titel" style="border:none;background:transparent;font-size:15px;font-weight:600;margin-bottom:4px;font-family:var(--ios-font);width:100%;outline:none;" onchange="this.form.submit()">
-                <textarea name="content" placeholder="Notiz..." style="flex:1;border:none;background:transparent;font-size:14px;resize:none;font-family:var(--ios-font);min-height:70px;outline:none;" onchange="this.form.submit()">{{ note.content }}</textarea>
-            </form>
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;font-size:11px;color:var(--ios-text3);">
-                <div style="display:flex;gap:6px;"><a href="{% url 'note_pin' note.pk %}" style="color:{% if note.is_pinned %}var(--ios-yellow){% else %}var(--ios-text3){% endif %};text-decoration:none;font-size:14px;" title="Anheften">&#9733;</a><span>{{ note.updated_at|date:"d.m." }}</span></div>
-                <div style="display:flex;gap:6px;">
-                    <select onchange="this.closest('.ios-note').querySelector('input[name=color]').value=this.value;this.closest('.ios-note').querySelector('form').submit();" style="border:none;background:transparent;font-size:12px;cursor:pointer;padding:0;font-family:var(--ios-font);">
-                        <option value="#ffffff">Weiss</option><option value="#ffcc00">Gelb</option><option value="#34c759">Grün</option><option value="#5ac8fa">Blau</option><option value="#af52de">Lila</option><option value="#ff9500">Orange</option><option value="#ff3b30">Rot</option>
-                    </select>
-                    <a href="{% url 'note_archive' note.pk %}" style="color:var(--ios-text3);text-decoration:none;">Archiv</a>
-                    <a href="{% url 'note_delete' note.pk %}" style="color:var(--ios-red);text-decoration:none;" onclick="return confirm('Loschen?')">Loschen</a>
-                </div>
+        {% for note in notes %}<div class="ios-note" data-note="{% url 'note_update' note.pk %}" style="--note:{{ note.color|default:'#ffffff' }}"{% if note.color and note.color != '#ffffff' %} data-tinted{% endif %}>
+            <input type="text" name="title" value="{{ note.title }}" maxlength="300" placeholder="Titel" aria-label="Titel">
+            <textarea name="content" placeholder="Notiz" aria-label="Notiz">{{ note.content }}</textarea>
+            <div class="note-foot">
+                <div class="note-colors">{% for c in colors %}<button type="button" data-color="{{ c }}" style="background:{{ c }}" aria-label="Farbe {{ forloop.counter }}"{% if note.color == c %} class="on"{% endif %}></button>{% endfor %}</div>
+                <span class="note-tools">
+                    <button data-post="{% url 'note_pin' note.pk %}" title="{% if note.is_pinned %}Lösen{% else %}Anheften{% endif %}" aria-label="Anheften"{% if note.is_pinned %} class="on"{% endif %}><svg class="ic"><use href="#i-pin"/></svg></button>
+                    <button data-post="{% url 'note_archive' note.pk %}" title="{% if archived %}Wiederherstellen{% else %}Archivieren{% endif %}" aria-label="Archivieren"><svg class="ic"><use href="#i-archive"/></svg></button>
+                    <button data-post="{% url 'note_delete' note.pk %}" data-next="{% if archived %}archive{% endif %}" data-confirm="Diese Notiz löschen?" title="Löschen" aria-label="Löschen"><svg class="ic"><use href="#i-trash"/></svg></button>
+                </span>
             </div>
-        </div>{% empty %}<div class="ios-empty"><p>Keine Notizen. Erstelle deine erste!</p></div>{% endfor %}
+        </div>{% empty %}<div class="ios-empty" style="grid-column:1/-1">{% if query %}Keine Notiz passt zu „{{ query }}“.{% elif archived %}Das Archiv ist leer.{% else %}Noch keine Notizen.{% endif %}</div>{% endfor %}
     </div>
 </div>{% endblock %}
+{% block extra_js %}<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var state = document.getElementById('saveState');
+    document.querySelectorAll('[data-note]').forEach(function (n) {
+        var timer, title = n.querySelector('[name=title]'), content = n.querySelector('[name=content]'), color = null, dirty = false;
+        function size() { content.style.height = 'auto'; content.style.height = Math.min(content.scrollHeight, 420) + 'px'; }
+        function save() {
+            clearTimeout(timer); if (!dirty) return; dirty = false; state.textContent = 'Speichere …';
+            var f = new FormData(); f.append('title', title.value); f.append('content', content.value); if (color) f.append('color', color);
+            fetch(n.dataset.note, { method: 'POST', body: f, keepalive: true, headers: { 'X-CSRFToken': JDS.csrf() } }).then(function (r) { if (!r.ok) throw 0; state.textContent = 'Gespeichert.'; })
+                .catch(function () { dirty = true; state.textContent = 'Nicht gespeichert. Prüfe deine Verbindung.'; });
+        }
+        function later() { dirty = true; clearTimeout(timer); timer = setTimeout(save, 700); }
+        title.oninput = later; content.oninput = function () { size(); later(); }; title.onblur = content.onblur = save;
+        window.addEventListener('pagehide', save);
+        n.querySelectorAll('[data-color]').forEach(function (b) { b.onclick = function () {
+            color = b.dataset.color; n.style.setProperty('--note', color); n.toggleAttribute('data-tinted', color !== '#ffffff');
+            n.querySelectorAll('[data-color]').forEach(function (x) { x.classList.toggle('on', x === b); }); dirty = true; save();
+        }; });
+        size();
+    });
+});
+</script>{% endblock %}

@@ -1,139 +1,232 @@
-from django.shortcuts import render, redirect, get_object_or_404
+import hashlib
+import json
+import logging
+
+from django.conf import settings
 from django.contrib.auth.decorators import login_required
-from django.http import JsonResponse
-from .models import ChatSession, ChatMessage
+from django.core.cache import cache
+from django.http import JsonResponse, StreamingHttpResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_POST
+
+from core.utils import MAX_ID, int_param
+from . import llm, prompts
+from .models import ChatMessage, ChatSession
+
+logger = logging.getLogger(__name__)
+
+MAX_MESSAGE = 6000
+
+
+def _line(**data):
+    return json.dumps(data, ensure_ascii=False) + "\n"
+
+
+def _error(message, status=400):
+    return JsonResponse({"error": message}, status=status, json_dumps_params={"ensure_ascii": False})
+
+
+def _stream(generator):
+    response = StreamingHttpResponse(generator, content_type="application/x-ndjson; charset=utf-8")
+    response["Cache-Control"] = "no-store"
+    response["X-Accel-Buffering"] = "no"
+    return response
+
+
+def _rate_limited(request):
+    if request.user.is_authenticated:
+        who, limit = f"u{request.user.pk}", settings.AI_RATE_LIMIT_USER
+    else:
+        forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
+        address = forwarded.split(",")[0].strip() or request.META.get("REMOTE_ADDR", "")
+        who, limit = hashlib.sha256(address.encode()).hexdigest()[:24], settings.AI_RATE_LIMIT_ANON
+    key = f"jdai:rate:{who}"
+    if cache.add(key, 1, 3600):
+        return False
+    try:
+        return cache.incr(key) > limit
+    except ValueError:
+        return False
+
+
+def _answer(messages, sources=(), on_finish=None, **options):
+    """NDJSON lines: sources, then t (text pieces), then done or error."""
+    parts = []
+    finished = False
+    try:
+        if sources:
+            yield _line(sources=sources)
+        for piece in llm.stream_chat(messages, **options):
+            parts.append(piece)
+            yield _line(t=piece)
+        finished = True
+    except llm.AIError as exc:
+        yield _line(error=str(exc), unavailable=isinstance(exc, llm.AIUnavailable))
+    except Exception:
+        logger.exception("JDAI answer failed")
+        yield _line(error="Unerwarteter Fehler bei der KI-Antwort.")
+    finally:
+        # Also runs when the user presses stop, so partial answers are kept.
+        if on_finish and parts:
+            on_finish("".join(parts), finished)
+    if finished:
+        yield _line(done=True)
 
 
 def chat_home(request):
+    sessions, active, history = [], None, []
     if request.user.is_authenticated:
         sessions = ChatSession.objects.filter(user=request.user)
-        active_session = None
-        if "session_id" in request.GET:
-            try:
-                active_session = ChatSession.objects.get(
-                    id=request.GET["session_id"], user=request.user
-                )
-            except ChatSession.DoesNotExist:
-                pass
-    else:
-        sessions = []
-        active_session = None
+        session_id = int_param(request.GET.get("session_id"), 0, 1, MAX_ID)
+        if session_id:
+            active = sessions.filter(pk=session_id).first()
+        if active:
+            history = list(active.messages.values("role", "content"))
 
-    template = "jdai/chat_subdomain.html" if getattr(request, "jds_sub_only", False) else "jdai/chat.html"
-    return render(
-        request,
-        template,
-        {
-            "sessions": sessions,
-            "active_session": active_session,
-            "is_authenticated": request.user.is_authenticated,
-        },
-    )
+    return render(request, "jdai/chat.html", {
+        "sessions": sessions,
+        "active_session": active,
+        "history": history,
+        "prefill": request.GET.get("q", "")[:MAX_MESSAGE],
+        "examples": [
+            "Welche Restaurants gibt es in Berlin?",
+            "Schreib mir eine kurze Absage für einen Termin",
+            "Erkläre mir Python-Listen mit einem Beispiel",
+            "Was kann ich mit JDS alles machen?",
+        ],
+    })
+
+
+def status_view(request):
+    state = llm.status()
+    data = {"ok": state["ok"], "model": state["model"]}
+    if request.user.is_staff:
+        data["reason"] = state["reason"]
+    return JsonResponse(data)
 
 
 @login_required
 def new_chat(request):
-    session = ChatSession.objects.create(user=request.user, title="Neuer Chat")
-    return redirect(f"/jdai/?session_id={session.id}")
+    return redirect("jdai_home")
+
+
+def _client_history(raw):
+    """Anonymous chats are not stored; the browser sends the previous turns along."""
+    try:
+        items = json.loads(raw or "[]")
+    except ValueError:
+        return []
+    if not isinstance(items, list):
+        return []
+    return [
+        {"role": item["role"], "content": str(item.get("content", ""))}
+        for item in items[-10:]
+        if isinstance(item, dict) and item.get("role") in ("user", "assistant") and item.get("content")
+    ]
+
+
+@require_POST
+def chat_send(request):
+    message = request.POST.get("message", "").strip()
+    if not message:
+        return _error("Bitte gib eine Nachricht ein.")
+    if len(message) > MAX_MESSAGE:
+        return _error(f"Die Nachricht ist zu lang (maximal {MAX_MESSAGE} Zeichen).")
+    if _rate_limited(request):
+        return _error("Zu viele Anfragen. Bitte versuche es später noch einmal.", 429)
+
+    session = None
+    if request.user.is_authenticated:
+        session_id = int_param(request.POST.get("session_id"), 0, 1, MAX_ID)
+        if session_id:
+            session = get_object_or_404(ChatSession, pk=session_id, user=request.user)
+        else:
+            title = " ".join(message.split())
+            session = ChatSession.objects.create(
+                user=request.user, title=title[:57] + "..." if len(title) > 60 else title
+            )
+        ChatMessage.objects.create(session=session, role="user", content=message)
+        latest = session.messages.order_by("-created_at", "-pk").values("role", "content")[:12]
+        history = list(latest)[::-1]
+    else:
+        history = _client_history(request.POST.get("history")) + [{"role": "user", "content": message}]
+
+    hits = prompts.find_sources(message)
+
+    def save(text, finished):
+        # The chat may have been deleted while the answer was still running.
+        if session and ChatSession.objects.filter(pk=session.pk).exists():
+            ChatMessage.objects.create(session=session, role="assistant", content=text)
+            session.save(update_fields=["updated_at"])
+
+    def generate():
+        if session:
+            yield _line(session={"id": session.pk, "title": session.title})
+        yield from _answer(
+            prompts.chat_messages(history, hits), prompts.public_sources(hits), on_finish=save
+        )
+
+    return _stream(generate())
 
 
 @login_required
-def send_message(request, session_id):
-    if request.method != "POST":
-        return JsonResponse({"error": "POST required"}, status=405)
-
-    session = get_object_or_404(ChatSession, id=session_id, user=request.user)
-    user_content = request.POST.get("message", "")
-    response_text = ""
-
-    if user_content.strip():
-        ChatMessage.objects.create(
-            session=session, role="user", content=user_content
-        )
-
-        ai_response = generate_ai_response(user_content, session)
-        ChatMessage.objects.create(
-            session=session, role="assistant", content=ai_response
-        )
-        response_text = ai_response
-
-        if session.messages.count() == 2:
-            new_title = user_content[:60]
-            if len(user_content) > 60:
-                new_title += "..."
-            session.title = new_title
-            session.save()
-
-    messages = list(session.messages.values("role", "content", "created_at"))
-    return JsonResponse({"messages": messages, "session_id": session.id})
-
-
-def send_anonymous(request):
-    if request.method != "POST":
-        return JsonResponse({"error": "POST required"}, status=405)
-
-    user_content = request.POST.get("message", "")
-    if not user_content.strip():
-        return JsonResponse({"error": "empty"}, status=400)
-
-    ai_response = generate_ai_response(user_content, None)
-    return JsonResponse({
-        "messages": [
-            {"role": "user", "content": user_content},
-            {"role": "assistant", "content": ai_response},
-        ]
-    })
-
-
-@login_required
+@require_POST
 def delete_chat(request, session_id):
-    session = get_object_or_404(ChatSession, id=session_id, user=request.user)
-    session.delete()
-    return redirect("/jdai/")
+    get_object_or_404(ChatSession, pk=session_id, user=request.user).delete()
+    return redirect("jdai_home")
 
 
-def generate_ai_response(user_message, session=None):
-    msg = user_message.lower().strip()
+def _search_answer(query):
+    from search import engine
 
-    # === Greetings ===
-    if any(w in msg for w in ["hallo", "hi", "hey", "moin", "guten tag"]):
-        return "Hallo! Ich bin JDAI, dein KI-Assistent von Joel Digital Systems. Stelle mir eine Frage zu JDS-Diensten, Technologie oder lass dir bei Aufgaben helfen."
+    key = "jdai:search:" + hashlib.sha256(query.lower().encode()).hexdigest()
+    cached = cache.get(key)
+    if cached:
+        return iter([_line(sources=cached["sources"]), _line(t=cached["text"]), _line(done=True)])
 
-    # === JDS Management ===
-    if any(w in msg for w in ["jds management", "management", "was macht jds"]):
-        return "JDS Management ist die zentrale Verwaltungsplattform von Joel Digital Systems. Funktionen:\n\n- **Dashboard**: Ubersicht aller JDS-Dienste\n- **Nutzerverwaltung**: Accounts, Berechtigungen, SSO\n- **Domain-Verifikation**: Webseiten fur den Suchindex bestatigen\n- **Ads Manager**: Werbekampagnen mit Budget-Steuerung\n- **Wallet**: Guthaben-System fur Werbung\n- **Analytics**: Statistiken zu Suchanfragen, Index, API-Nutzung\n\nAlles erreichbar unter http://jds-search.de nach Login."
+    hits = sorted(engine.collect_hits(query), key=lambda hit: hit["score"], reverse=True)[:6]
+    if not hits:
+        return None
+    sources = prompts.public_sources(hits)
 
-    # === JDS Search ===
-    if any(w in msg for w in ["jds search", "suchmaschine", "suchen"]):
-        return "JDS Search ist die integrierte Suchmaschine mit:\n\n- Indexierung echter Webseiten per Crawler\n- Intelligentem Relevanz-Ranking\n- KI-Antworten zu Suchanfragen\n- Sprachsuche und Autovervollstandigung\n- In-Page-Vorschau der Ergebnisse\n- 866+ indexierte Seiten aus Wikipedia, Tech, News"
+    def remember(text, finished):
+        if finished:
+            cache.set(key, {"text": text, "sources": sources}, 1800)
 
-    # === JDAI selbst ===
-    if any(w in msg for w in ["jdai", "ki", "assistent", "wer bist du"]):
-        return "JDAI ist der KI-Assistent von JDS. Ich helfe bei Fragen zu allen JDS-Diensten, Technologie-Themen und Alltagsaufgaben. Ich arbeite mit einer Keyword-Datenbank und lerne standig dazu."
+    return _answer(
+        prompts.search_messages(query, hits), sources, on_finish=remember, temperature=0.2, max_tokens=350
+    )
 
-    # === Marketplace ===
-    if any(w in msg for w in ["marketplace", "marktplatz", "produkt", "verkaufen", "kaufen"]):
-        return "Der JDS Marketplace bietet:\n\n- Produkte einstellen mit JDS Cloud Bild-Upload\n- Kategorien: Elektronik, Kleidung, Bucher, Sport uvm.\n- Warenkorb-System\n- Preisangaben in EUR\n- Verkaufer-Profile\n- Drag & Drop Bild-Upload direkt in die JDS Cloud"
 
-    # === Mail ===
-    if any(w in msg for w in ["mail", "email", "posteingang"]):
-        return "JDS Mail ist der E-Mail-Dienst mit @jds-search.de Adressen. Features:\n\n- Posteingang, Gesendet, Entwurfe, Spam, Archiv, Papierkorb\n- Ende-zu-Ende Verschlusselung (TLS 1.3)\n- DSGVO-konform\n- Jeder Nutzer bekommt eigene @jds-search.de Adresse"
+@require_POST
+def assist(request, task):
+    """One-off AI helpers used by the other JDS apps."""
+    text = request.POST.get("text", "").strip()
+    if not text:
+        return _error("Bitte gib zuerst einen Text ein.")
+    if len(text) > MAX_MESSAGE:
+        return _error(f"Der Text ist zu lang (maximal {MAX_MESSAGE} Zeichen).")
+    if task in ("mail", "note", "product") and not request.user.is_authenticated:
+        return _error("Bitte melde dich an.", 401)
+    if task not in ("mail", "note", "product", "translate", "search"):
+        return _error("Unbekannte Aufgabe.", 404)
 
-    # === Kalender ===
-    if any(w in msg for w in ["kalender", "termin", "planer", "event"]):
-        return "JDS Planer ist der Kalender-Dienst. Funktionen:\n\n- Monatsansicht mit Event-Farben\n- Termine mit Titel, Beschreibung, Ort\n- Ganztagige Events\n- Farbkodierung\n- Offentliche Kalenderansicht ohne Login"
+    source, target = request.POST.get("source", "auto"), request.POST.get("target", "en")
+    if task == "translate" and target not in prompts.LANGUAGES:
+        return _error("Diese Sprache wird nicht unterstützt.")
+    if _rate_limited(request):
+        return _error("Zu viele Anfragen. Bitte versuche es später noch einmal.", 429)
 
-    # === Preise / Kosten ===
-    if any(w in msg for w in ["preis", "kosten", "gratis", "geld", "bezahlen"]):
-        return "JDS-Dienste sind grundsatzlich kostenlos. Kosten entstehen nur bei:\n\n- Werbekampagnen: ab 10 EUR Budget, 0,10 EUR/Klick\n- Wallet kann per Stripe aufgeladen werden\n\nAlle anderen Dienste (Suche, Mail, Kalender, JDAI) sind gratis."
-
-    # === Datenschutz ===
-    if any(w in msg for w in ["datenschutz", "dsgvo", "sicher", "verschlusselt"]):
-        return "JDS ist DSGVO-konform:\n\n- TLS 1.3 Verschlusselung fur alle Verbindungen\n- AES-256 Datenbank-Verschlusselung\n- Server in Frankfurt, Deutschland\n- Keine Tracking-Cookies\n- Recht auf Auskunft und Loschung\n- Nur technisch notwendige Session-Cookies"
-
-    # === Technologie ===
-    if any(w in msg for w in ["python", "django", "programmierung"]):
-        return "JDS ist mit Django (Python) gebaut. Tech-Stack:\n\n- Backend: Django 4.2, Python 3.13\n- Frontend: Vanilla JS, iOS-Style CSS\n- Datenbank: Supabase PostgreSQL\n- Caching: Service Worker (PWA)\n- API: REST mit API-Key-Auth\n- Crawler: BeautifulSoup + Requests"
-
-    # === Allgemein ===
-    return f"Gute Frage zu: **{user_message[:80]}**\n\nAls JDAI helfe ich dir gerne weiter. Versuche es mit:\n\n- 'Was ist JDS Management?'\n- 'Wie funktioniert der Marketplace?'\n- 'Was kostet Werbung?'\n- 'Wie ist der Datenschutz?'\n\nOder nutze die [JDS Suche](/search/) fur detaillierte Ergebnisse."
+    if task == "search":
+        stream = _search_answer(text[:300])
+        return _stream(stream) if stream else _error("Keine Treffer für diese Suche.", 404)
+    if task == "translate":
+        return _stream(_answer(
+            prompts.translate_messages(text, source, target), temperature=0.2, max_tokens=2500
+        ))
+    if task == "mail":
+        name = request.user.get_full_name() or request.user.username
+        return _stream(_answer(prompts.mail_messages(text, name)))
+    if task == "note":
+        return _stream(_answer(prompts.note_messages(text), temperature=0.2, max_tokens=2500))
+    return _stream(_answer(prompts.product_messages(text), max_tokens=400))

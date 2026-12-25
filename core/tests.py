@@ -1,0 +1,271 @@
+from datetime import timedelta
+from decimal import Decimal
+
+from django.contrib.auth.models import User
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from api.models import APIKey
+from mail_app.models import Email, UserEmail
+from marketplace.models import CartItem, Product
+from notes.models import Note
+from planner.models import Calendar, Event
+from present.models import BusinessProfile, BusinessReview
+from search.models import AdCampaign, DomainVerification, SearchIndex, SearchQuery, Wallet
+
+PUBLIC = [
+    "/", "/login/", "/register/", "/translate/", "/news/", "/developer/", "/search/", "/search/?q=test",
+    "/search/maps/", "/search/privacy/", "/search/dns-guide/", "/jdai/", "/planner/", "/marketplace/",
+    "/insights/", "/present/", "/api/", "/robots.txt", "/sitemap.xml", "/api/v1/search/?q=a",
+    "/api/v1/search/stats/", "/api/v1/marketplace/products/",
+]
+PRIVATE = [
+    "/profile/", "/mail/", "/mail/compose/", "/mail/folder/starred/", "/planner/create/", "/marketplace/create/",
+    "/marketplace/cart/", "/present/my/", "/notes/", "/search/history/", "/search/verify/", "/search/ads/",
+    "/search/ads/create/", "/search/wallet/topup/",
+]
+
+
+@override_settings(AI_ENABLED=False)
+class JDSTestCase(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.mia = User.objects.create_user("mia", password="geheim123")
+        self.tom = User.objects.create_user("tom", password="geheim123")
+        self.client.force_login(self.mia)
+
+
+class PageTests(JDSTestCase):
+    def test_pages_load(self):
+        for url in PUBLIC + PRIVATE:
+            with self.subTest(url):
+                self.assertEqual(self.client.get(url).status_code, 200)
+        self.client.logout()
+        for url in PUBLIC:
+            with self.subTest(url, user="anonymous"):
+                self.assertEqual(self.client.get(url).status_code, 200)
+        for url in PRIVATE:
+            with self.subTest(url, user="anonymous"):
+                self.assertRedirects(self.client.get(url), f"/login/?next={url}", fetch_redirect_response=False)
+
+    def test_broken_parameters(self):
+        for url in ("/planner/?month=13", "/planner/?year=abc", "/api/v1/search/?q=a&page=x",
+                    "/mail/compose/?reply=" + "9" * 40, "/planner/create/?date=2026-02-31"):
+            with self.subTest(url):
+                self.assertEqual(self.client.get(url).status_code, 200)
+
+    @override_settings(ALLOWED_HOSTS=["*"])
+    def test_subdomains(self):
+        response = self.client.get("/", headers={"host": "mail.lvh.me"})
+        self.assertRedirects(response, "/mail/", fetch_redirect_response=False)
+        self.assertEqual(self.client.get("/mail/", headers={"host": "mail.lvh.me"}).status_code, 200)
+        self.assertEqual(self.client.get("/jdai/", headers={"host": "jdai.lvh.me"}).status_code, 200)
+        response = self.client.get("/notes/?q=a", headers={"host": "mail.lvh.me"})
+        self.assertRedirects(response, "http://lvh.me/notes/?q=a", fetch_redirect_response=False)
+
+
+class AccountTests(JDSTestCase):
+    def register(self, **data):
+        self.client.logout()
+        return self.client.post("/register/", {
+            "username": "lena", "email_local": "lena.k", "password1": "geheim123", "password2": "geheim123", **data,
+        })
+
+    def test_register(self):
+        self.assertRedirects(self.register(), "/search/")
+        self.assertEqual(UserEmail.objects.get().address, "lena.k@jds-search.de")
+
+    def test_register_cannot_take_over_an_address(self):
+        self.assertContains(self.register(email_local="tom"), "bereits vergeben")
+        self.assertFalse(User.objects.filter(username="lena").exists())
+
+    def test_login_only_redirects_to_this_site(self):
+        data = {"username": "mia", "password": "geheim123"}
+        for target, expected in (("/notes/", "/notes/"), ("https://evil.example/", "/search/"),
+                                 ("//evil.example/", "/search/"), ("/\\evil.example", "/search/")):
+            with self.subTest(target):
+                response = self.client.post("/login/", {**data, "next": target})
+                self.assertRedirects(response, expected, fetch_redirect_response=False)
+
+
+class MailTests(JDSTestCase):
+    def test_send_between_users(self):
+        self.client.post("/mail/compose/", {"to": "tom@jds-search.de", "subject": "Hi", "body": "Text"})
+        self.assertEqual(Email.objects.get(user=self.mia).folder, "sent")
+        received = Email.objects.get(user=self.tom)
+        self.assertEqual((received.folder, received.is_read, received.sender), ("inbox", False, "mia@jds-search.de"))
+        self.assertEqual(self.client.get(f"/mail/detail/{received.pk}/").status_code, 404)
+
+    def test_unknown_address_becomes_a_draft(self):
+        self.client.post("/mail/compose/", {"to": "niemand@jds-search.de", "subject": "Hi", "body": "Text"})
+        self.assertEqual(Email.objects.get().folder, "draft")
+
+    def test_draft_can_be_sent(self):
+        self.client.post("/mail/compose/", {"action": "draft", "to": "", "subject": "", "body": "Halb"})
+        draft = Email.objects.get()
+        self.assertContains(self.client.get(f"/mail/compose/?draft={draft.pk}"), "Halb")
+        self.client.post("/mail/compose/", {"draft": draft.pk, "to": "tom@jds-search.de", "subject": "A", "body": "B"})
+        self.assertFalse(Email.objects.filter(folder="draft").exists())
+
+    def test_actions(self):
+        mail = Email.objects.create(user=self.mia, sender="a@b.de", recipient="mia@jds-search.de", subject="S",
+                                    body="B", folder="inbox")
+        self.assertEqual(self.client.get(f"/mail/action/{mail.pk}/trash/").status_code, 405)
+        self.assertEqual(self.client.post(f"/mail/action/{mail.pk}/delete/").status_code, 404)
+        self.client.post(f"/mail/action/{mail.pk}/trash/")
+        self.client.post(f"/mail/action/{mail.pk}/delete/")
+        self.assertFalse(Email.objects.exists())
+
+    @override_settings(MAIL_WEBHOOK_SECRET="s3")
+    def test_webhook(self):
+        data = {"from": "a@b.de", "to": "mia@jds-search.de", "subject": "S", "text": "T"}
+        self.assertEqual(self.client.post("/mail/webhook/", data).status_code, 403)
+        self.assertEqual(self.client.post("/mail/webhook/?secret=s3", data).json(), {"status": "ok"})
+        self.assertEqual(Email.objects.get().user, self.mia)
+
+
+class PlannerTests(JDSTestCase):
+    def test_create_edit_delete(self):
+        data = {"title": "Zahnarzt", "start_time": "2026-03-05T09:00", "end_time": "2026-03-05T10:00"}
+        self.client.post("/planner/create/", data)
+        event = Event.objects.get()
+        self.assertContains(self.client.get("/planner/?year=2026&month=3"), "Zahnarzt")
+        self.client.post(f"/planner/edit/{event.pk}/", {**data, "title": "Kontrolle"})
+        event.refresh_from_db()
+        self.assertEqual(event.title, "Kontrolle")
+        self.client.post(f"/planner/delete/{event.pk}/")
+        self.assertFalse(Event.objects.exists())
+
+    def test_end_before_start(self):
+        response = self.client.post("/planner/create/", {
+            "title": "X", "start_time": "2026-03-05T09:00", "end_time": "2026-03-05T08:00"})
+        self.assertContains(response, "Das Ende liegt vor dem Start.")
+
+    def test_events_are_private(self):
+        now = timezone.now()
+        event = Event.objects.create(calendar=Calendar.objects.create(user=self.tom, name="K"), title="Geheimtermin",
+                                     start_time=now, end_time=now + timedelta(hours=1))
+        self.assertNotContains(self.client.get("/planner/"), "Geheimtermin")
+        self.assertEqual(self.client.get(f"/planner/edit/{event.pk}/").status_code, 404)
+        self.assertEqual(self.client.post(f"/planner/delete/{event.pk}/").status_code, 404)
+
+
+class NoteTests(JDSTestCase):
+    def test_note_life(self):
+        self.client.post("/notes/create/", {"title": "Idee", "content": "Text"})
+        note = Note.objects.get()
+        self.assertTrue(self.client.post(f"/notes/update/{note.pk}/", {"content": "Neu"}).json()["ok"])
+        self.client.post(f"/notes/archive/{note.pk}/")
+        note.refresh_from_db()
+        self.assertEqual((note.title, note.content, note.is_archived), ("Idee", "Neu", True))
+        self.assertNotContains(self.client.get("/notes/"), "Idee")
+        self.assertContains(self.client.get("/notes/?archive=1"), "Idee")
+        self.client.force_login(self.tom)
+        self.assertEqual(self.client.post(f"/notes/delete/{note.pk}/").status_code, 404)
+
+
+class MarketTests(JDSTestCase):
+    def test_sell_and_cart(self):
+        self.client.post("/marketplace/create/", {"name": "Lampe", "price": "12,50"})
+        product = Product.objects.get()
+        self.assertEqual(product.price, Decimal("12.50"))
+        self.client.force_login(self.tom)
+        self.client.post(f"/marketplace/cart/add/{product.pk}/")
+        self.client.post(f"/marketplace/cart/add/{product.pk}/")
+        item = CartItem.objects.get()
+        self.assertEqual(item.quantity, 2)
+        self.assertContains(self.client.get("/marketplace/cart/"), "25,00")
+        self.client.post(f"/marketplace/cart/remove/{item.pk}/")
+        self.assertFalse(CartItem.objects.exists())
+        self.assertEqual(self.client.post(f"/marketplace/product/{product.pk}/remove/").status_code, 404)
+
+    def test_bad_price(self):
+        for price in ("abc", "-1", "NaN", ""):
+            self.client.post("/marketplace/create/", {"name": "X", "price": price})
+        self.assertFalse(Product.objects.exists())
+
+
+class PresentTests(JDSTestCase):
+    def test_profile_editor(self):
+        data = {"business_name": "Mias Café", "category": "Café", "is_published": "on", "hours_0": "09:00-17:00",
+                "services": "Kuchen | 3,50 | hausgemacht\nKaffee"}
+        self.assertRedirects(self.client.post("/present/my/", data), "/present/mia/")
+        profile = BusinessProfile.objects.get()
+        self.assertEqual(list(profile.services.order_by("name").values_list("name", "price")),
+                         [("Kaffee", None), ("Kuchen", Decimal("3.50"))])
+        self.assertContains(self.client.get("/present/my/"), "09:00-17:00")
+
+    def test_script_urls_are_rejected(self):
+        self.client.post("/present/my/", {"business_name": "X", "website": "javascript:alert(1)"})
+        self.assertFalse(BusinessProfile.objects.exists())
+
+    def test_reviews(self):
+        profile = BusinessProfile.objects.create(user=self.tom, business_name="Tom", is_published=True)
+        for rating in ("1", "5", "9"):
+            self.client.post("/present/tom/", {"rating": rating})
+        self.assertEqual(BusinessReview.objects.get().rating, 5)
+        self.client.force_login(self.tom)
+        self.client.post("/present/tom/", {"rating": "5"})
+        self.assertEqual(profile.reviews.count(), 1)
+
+
+class SearchTests(JDSTestCase):
+    def test_search_finds_page(self):
+        SearchIndex.objects.create(url="https://beispiel.de/", title="Fahrradladen", description="Räder")
+        self.assertContains(self.client.get("/search/?q=Fahrradladen"), "https://beispiel.de/")
+
+    def test_other_searches_stay_private(self):
+        SearchQuery.objects.create(user=self.tom, query="geheimsuche")
+        self.assertNotContains(self.client.get("/search/autocomplete/?q=geheim"), "geheimsuche")
+        self.assertNotContains(self.client.get("/api/v1/search/stats/"), "geheimsuche")
+
+    def test_index_is_staff_only(self):
+        page = SearchIndex.objects.create(url="https://beispiel.de/", title="T")
+        self.client.post(f"/search/admin/delete/{page.pk}/")
+        self.assertTrue(SearchIndex.objects.exists())
+        self.tom.is_staff = True
+        self.tom.save()
+        self.client.force_login(self.tom)
+        self.assertEqual(self.client.get("/search/admin/").status_code, 200)
+        self.client.post(f"/search/admin/delete/{page.pk}/")
+        self.assertFalse(SearchIndex.objects.exists())
+
+    def test_wallet_and_ads(self):
+        ad = {"title": "A", "target_url": "https://a.de", "budget": "20", "cost_per_click": "10"}
+        with override_settings(DEMO_WALLET=False):
+            self.client.post("/search/wallet/topup/", {"amount": "50"})
+        self.client.post("/search/ads/create/", ad)
+        self.assertFalse(AdCampaign.objects.exists())
+        with override_settings(DEMO_WALLET=True):
+            self.client.post("/search/wallet/topup/", {"amount": "50"})
+        self.client.post("/search/ads/create/", ad)
+        self.assertEqual(Wallet.objects.get(user=self.mia).balance, 30)
+        campaign = AdCampaign.objects.get()
+        for _ in range(2):
+            self.client.get(f"/search/ads/click/{campaign.pk}/")
+        campaign.refresh_from_db()
+        self.assertFalse(campaign.is_active)
+
+    def test_domain_must_be_public(self):
+        for domain in ("127.0.0.1", "localhost", "a.de:80", "x@y.de", "https://"):
+            self.client.post("/search/verify/", {"domain": domain})
+        self.assertFalse(DomainVerification.objects.exists())
+        self.client.post("/search/verify/", {"domain": "https://Beispiel.de/seite"})
+        self.assertEqual(DomainVerification.objects.get().domain, "beispiel.de")
+
+
+class ApiTests(JDSTestCase):
+    def test_key_access(self):
+        self.assertEqual(self.client.get("/api/v1/mail/inbox/").status_code, 401)
+        key, key_hash, prefix = APIKey.generate()
+        APIKey.objects.create(user=self.mia, name="k", key_hash=key_hash, prefix=prefix)
+        auth = {"authorization": f"Bearer {key}"}
+        for path in ("mail/inbox", "calendar/events", "user/profile"):
+            self.assertEqual(self.client.get(f"/api/v1/{path}/", headers=auth).status_code, 200)
+        response = self.client.post("/api/v1/mail/send/", {"to": "tom@jds-search.de", "subject": "S", "body": "B"},
+                                    content_type="application/json", headers=auth)
+        self.assertEqual(response.json(), {"status": "sent"})
+        self.assertTrue(Email.objects.filter(user=self.tom).exists())
+        self.client.post("/developer/", {"action": "revoke_key", "key_id": APIKey.objects.get().pk})
+        self.assertEqual(self.client.get("/api/v1/mail/inbox/", headers=auth).status_code, 403)

@@ -1,45 +1,215 @@
-{% extends "base.html" %}{% block title %}{{ profile.business_name }} – JDS Present{% endblock %}{% block content %}
-<div class="ios-section" style="max-width:900px;">
-<a href="{% url 'present_home' %}" class="ios-btn ios-btn-sm" style="margin-bottom:16px;">Zuruck</a>
-<div class="ios-card" style="margin-bottom:14px;display:flex;gap:20px;align-items:center;padding:24px;">
-<div style="width:72px;height:72px;border-radius:var(--ios-radius);background:var(--ios-bg);display:flex;align-items:center;justify-content:center;flex-shrink:0;overflow:hidden;">{% if profile.logo_url %}<img src="{{ profile.logo_url }}" style="width:100%;height:100%;object-fit:cover;">{% else %}<span style="font-size:32px;font-weight:700;color:var(--ios-text3);">{{ profile.business_name|slice:':1' }}</span>{% endif %}</div>
-<div style="flex:1;"><h1 style="font-size:26px;font-weight:700;">{{ profile.business_name }}</h1><p style="color:var(--ios-text3);margin-top:2px;">{{ profile.slogan }}</p>
-<div style="display:flex;align-items:center;gap:12px;margin-top:8px;flex-wrap:wrap;">
-{% if profile.average_rating > 0 %}<span style="color:var(--ios-yellow);font-size:16px;">{% for i in "12345" %}{% if forloop.counter <= profile.average_rating %}★{% else %}☆{% endif %}{% endfor %}</span><span style="font-size:14px;color:var(--ios-text2);">{{ profile.average_rating }} ({{ profile.review_count }})</span>{% else %}<span style="font-size:13px;color:var(--ios-text3);">Noch keine Bewertungen</span>{% endif %}
-{% if profile.is_open_now %}<span class="ios-badge" style="background:rgba(52,199,89,0.1);color:var(--ios-green);">Jetzt geoffnet</span>{% elif profile.is_open_now == False %}<span class="ios-badge" style="background:rgba(255,59,48,0.08);color:var(--ios-red);">Geschlossen</span>{% endif %}
+{% extends "base.html" %}
+{% block title %}{{ profile.business_name }} – JDS Present{% endblock %}
+{% block extra_head %}
+{% if map_lat %}<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>{% endif %}
+{% endblock %}
+{% block content %}
+<div class="profile-page">
+    <nav class="profile-crumbs" aria-label="Brotkrumen">
+        <a href="{% url 'present_home' %}">Business Profile</a>
+        <span>›</span>
+        {% if profile.category %}<a href="{% url 'present_home' %}?cat={{ profile.category|urlencode }}">{{ profile.category }}</a><span>›</span>{% endif %}
+        <span>{{ profile.business_name }}</span>
+    </nav>
+
+    <section class="profile-hero">
+        <div class="profile-logo">
+            {% if profile.logo_url %}<img src="{{ profile.logo_url }}" alt="{{ profile.business_name }}">{% else %}{{ profile.business_name|slice:":1" }}{% endif %}
+        </div>
+        <div class="profile-hero-body">
+            <div class="profile-eyebrow">{{ profile.category|default:"Unternehmen" }}{% if profile.city %} · {{ profile.city }}{% endif %}</div>
+            <h1>{{ profile.business_name }}</h1>
+            {% if profile.slogan %}<p class="profile-slogan">{{ profile.slogan }}</p>{% endif %}
+
+            <div class="profile-rating-row">
+                {% if rating_avg %}
+                <span class="serp-stars">{% for i in "12345" %}{% if forloop.counter <= rating_avg %}★{% else %}☆{% endif %}{% endfor %}</span>
+                <strong>{{ rating_avg|floatformat:"1" }}</strong>
+                <span class="serp-muted">({{ review_total }} Bewertung{{ review_total|pluralize:"en" }})</span>
+                {% else %}
+                <span class="serp-muted">Noch keine Bewertungen</span>
+                {% endif %}
+                {% if open_now %}<span class="serp-status open">● Jetzt geöffnet</span>{% elif open_now == False %}<span class="serp-status closed">● Geschlossen</span>{% endif %}
+                {% if rating_avg >= 4.5 and review_total >= 2 %}<span class="serp-badge top">Top bewertet</span>{% endif %}
+                {% if today_hours %}<span class="profile-today">Heute {{ today_hours }}</span>{% endif %}
+            </div>
+
+            {% if tag_list %}<div class="profile-tags">{% for tag in tag_list %}<span class="serp-tag">{{ tag }}</span>{% endfor %}</div>{% endif %}
+
+            <div class="profile-actions">
+                {% if profile.phone %}<a href="tel:{{ profile.phone }}" class="ios-btn ios-btn-sm ios-btn-blue">Anrufen</a>{% endif %}
+                {% if profile.website %}<a href="{{ profile.website }}" target="_blank" rel="noopener" class="ios-btn ios-btn-sm">Website</a>{% endif %}
+                {% if map_lat %}<a href="https://www.google.com/maps/dir/?api=1&destination={{ map_lat }},{{ map_lng }}" target="_blank" rel="noopener" class="ios-btn ios-btn-sm">Route</a>{% endif %}
+                {% if profile.inquiry_url %}<a href="{{ profile.inquiry_url }}" target="_blank" rel="noopener" class="ios-btn ios-btn-sm">Anfrage</a>{% endif %}
+            </div>
+        </div>
+    </section>
+
+    <section class="profile-statbar">
+        <div><strong>{{ rating_avg|floatformat:"1"|default:"–" }}</strong><span>Bewertung</span></div>
+        <div><strong>{{ review_total }}</strong><span>Bewertung{{ review_total|pluralize:"en" }}</span></div>
+        <div><strong>{{ service_count }}</strong><span>Leistung{{ service_count|pluralize:"en" }}</span></div>
+        <div><strong>{% if open_now %}Geöffnet{% elif open_now == False %}Geschlossen{% else %}–{% endif %}</strong><span>{% if today_hours %}Heute {{ today_hours }}{% else %}Heute keine Angabe{% endif %}</span></div>
+    </section>
+
+    <div class="profile-layout">
+        <div class="profile-main">
+            {% if profile.description %}
+            <section class="ios-card profile-block">
+                <div class="ios-card-h">Über uns</div>
+                <p class="profile-text">{{ profile.description|linebreaksbr }}</p>
+            </section>
+            {% endif %}
+
+            {% if services %}
+            <section class="ios-card profile-block">
+                <div class="ios-card-h">Leistungen</div>
+                <div class="profile-services">
+                    {% for s in services %}
+                    <div class="profile-service">
+                        <div class="profile-service-head">
+                            <strong>{{ s.name }}</strong>
+                            {% if s.price %}<span class="profile-price">{{ s.price }} €</span>{% endif %}
+                        </div>
+                        {% if s.description %}<p>{{ s.description }}</p>{% endif %}
+                    </div>
+                    {% endfor %}
+                </div>
+            </section>
+            {% endif %}
+
+            {% if map_lat %}
+            <section class="profile-block profile-map-block">
+                <div id="bpMap" class="profile-map"></div>
+            </section>
+            {% endif %}
+
+            {% if similar %}
+            <section class="ios-card profile-block">
+                <div class="ios-card-h">Ähnliche Unternehmen in der Nähe</div>
+                <div class="profile-similar">
+                    {% for other in similar %}
+                    <a href="{{ other.profile_url }}" class="profile-similar-card">
+                        <div class="profile-similar-logo">{% if other.logo_url %}<img src="{{ other.logo_url }}" alt="">{% else %}{{ other.business_name|slice:":1" }}{% endif %}</div>
+                        <div class="profile-similar-body">
+                            <strong>{{ other.business_name }}</strong>
+                            <span>{{ other.category }}{% if other.city %} · {{ other.city }}{% endif %}</span>
+                            <div class="profile-similar-meta">
+                                {% if other.rating_avg %}<span class="serp-stars">★</span><span>{{ other.rating_avg|floatformat:"1" }}</span>{% endif %}
+                                {% if other.distance_text %}<span>{{ other.distance_text }}</span>{% endif %}
+                                {% if other.today_hours %}<span>Heute {{ other.today_hours }}</span>{% endif %}
+                            </div>
+                        </div>
+                    </a>
+                    {% endfor %}
+                </div>
+            </section>
+            {% endif %}
+
+            <section class="ios-card profile-block" id="reviews">
+                <div class="ios-card-h">Bewertungen ({{ review_total }})</div>
+                {% if reviews %}
+                <div class="profile-review-summary">
+                    <div class="profile-review-score"><strong>{{ rating_avg|floatformat:"1" }}</strong><span class="serp-stars">{% for i in "12345" %}{% if forloop.counter <= rating_avg %}★{% else %}☆{% endif %}{% endfor %}</span><small>{{ review_total }} Bewertung{{ review_total|pluralize:"en" }}</small></div>
+                    <div class="profile-bars">
+                        {% for row in rating_breakdown %}
+                        <div class="profile-bar-row"><span>{{ row.star }} ★</span><div class="profile-bar"><i style="width:{{ row.pct }}%"></i></div><small>{{ row.count }}</small></div>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endif %}
+
+                {% for r in reviews %}
+                <div class="profile-review">
+                    <div class="profile-review-head">
+                        <strong>{{ r.author.username }}</strong>
+                        <span class="serp-stars">{% for i in "12345" %}{% if forloop.counter <= r.rating %}★{% else %}☆{% endif %}{% endfor %}</span>
+                        <span class="serp-muted">{{ r.created_at|date:"d.m.Y" }}</span>
+                    </div>
+                    {% if r.comment %}<p>{{ r.comment }}</p>{% endif %}
+                </div>
+                {% empty %}
+                <p class="serp-muted">Noch keine Bewertungen. Sei der erste!</p>
+                {% endfor %}
+
+                {% if is_owner %}
+                <div class="profile-review-login">Das ist dein Profil. <a href="{% url 'my_profile' %}">Bearbeiten</a></div>
+                {% elif user.is_authenticated %}
+                <form method="POST" class="profile-review-form">
+                    {% csrf_token %}
+                    <label>Deine Bewertung</label>
+                    <div class="profile-star-select" id="starSelect">
+                        {% for i in "12345" %}<span data-star="{{ forloop.counter }}" onclick="setStars({{ forloop.counter }})">★</span>{% endfor %}
+                    </div>
+                    <input type="hidden" name="rating" id="ratingVal" value="0">
+                    <textarea name="comment" class="ios-input" rows="3" placeholder="Was war besonders? (optional)"></textarea>
+                    <button type="submit" class="ios-btn ios-btn-blue ios-btn-sm">Bewertung abgeben</button>
+                </form>
+                {% else %}
+                <div class="profile-review-login"><a href="{% url 'login' %}">Anmelden</a>, um eine Bewertung abzugeben.</div>
+                {% endif %}
+            </section>
+        </div>
+
+        <aside class="profile-side">
+            {% if weekly_hours %}
+            <section class="ios-card profile-block">
+                <div class="ios-card-h">Öffnungszeiten</div>
+                <div class="profile-hours">
+                    {% for row in weekly_hours %}
+                    <div class="profile-hours-row{% if row.today %} today{% endif %}">
+                        <span>{{ row.label }}</span>
+                        <strong{% if row.closed %} class="closed"{% endif %}>{{ row.hours }}</strong>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% if profile.special_hours %}<div class="profile-special"><strong>Sonderzeiten</strong><p>{{ profile.special_hours|linebreaksbr }}</p></div>{% endif %}
+            </section>
+            {% endif %}
+
+            <section class="ios-card profile-block">
+                <div class="ios-card-h">Kontakt</div>
+                <div class="profile-contact">
+                    {% if profile.address %}<div><span>Adresse</span><strong>{{ profile.address|linebreaksbr }}</strong></div>{% endif %}
+                    {% if profile.phone %}<div><span>Telefon</span><a href="tel:{{ profile.phone }}">{{ profile.phone }}</a></div>{% endif %}
+                    {% if profile.email %}<div><span>E-Mail</span><a href="mailto:{{ profile.email }}">{{ profile.email }}</a></div>{% endif %}
+                    {% if profile.website %}<div><span>Website</span><a href="{{ profile.website }}" target="_blank" rel="noopener">{{ profile.website|truncatechars:36 }}</a></div>{% endif %}
+                    {% if profile.service_area %}<div><span>Einzugsgebiet</span><strong>{{ profile.service_area }}</strong></div>{% endif %}
+                </div>
+                {% if map_lat %}<a href="https://www.google.com/maps/dir/?api=1&destination={{ map_lat }},{{ map_lng }}" target="_blank" rel="noopener" class="ios-btn ios-btn-sm profile-route">Route planen</a>{% endif %}
+                {% if profile.inquiry_url %}<a href="{{ profile.inquiry_url }}" target="_blank" rel="noopener" class="ios-btn ios-btn-blue ios-btn-sm profile-route">Anfrage senden</a>{% endif %}
+            </section>
+
+            <section class="ios-card profile-block">
+                <div class="ios-card-h">Info</div>
+                <div class="profile-info">
+                    <div><span>Kategorie</span><strong>{{ profile.category|default:"Unternehmen" }}</strong></div>
+                    <div><span>Profil seit</span><strong>{{ created_year }}</strong></div>
+                    {% if profile.service_area %}<div><span>Gebiet</span><strong>{{ profile.service_area }}</strong></div>{% endif %}
+                </div>
+            </section>
+        </aside>
+    </div>
 </div>
-{% if tag_list %}<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:8px;">{% for tag in tag_list %}<span style="padding:2px 8px;background:var(--ios-bg);border-radius:var(--ios-radius-pill);font-size:11px;color:var(--ios-text3);">{{ tag }}</span>{% endfor %}</div>{% endif %}
-</div></div>
-
-<div style="display:flex;gap:16px;"><div style="flex:1;">
-{% if profile.description %}<div class="ios-card" style="margin-bottom:12px;"><div class="ios-card-h">Uber uns</div><p style="font-size:15px;line-height:1.6;color:var(--ios-text2);">{{ profile.description|linebreaksbr }}</p></div>{% endif %}
-
-{% if profile.latitude and profile.longitude %}<div class="ios-card" style="margin-bottom:12px;padding:0;overflow:hidden;"><div id="bpMap" style="height:280px;"></div></div>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script>var m=L.map('bpMap').setView([{{ profile.latitude }},{{ profile.longitude }}],14);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap',maxZoom:19}).addTo(m);L.marker([{{ profile.latitude }},{{ profile.longitude }}]).addTo(m).bindPopup('<strong>{{ profile.business_name|escapejs }}</strong>')</script>{% endif %}
-</div>
-
-<div style="width:280px;flex-shrink:0;">
-{% if profile.opening_hours %}<div class="ios-card" style="margin-bottom:12px;padding:16px;"><div class="ios-card-h">Offnungszeiten</div><pre style="font-size:13px;color:var(--ios-text2);font-family:var(--ios-font);line-height:1.8;white-space:pre-wrap;">{{ profile.opening_hours }}</pre>{% if profile.special_hours %}<div style="margin-top:10px;font-size:11px;color:var(--ios-text3);font-weight:600;">Sonderzeiten</div><pre style="font-size:12px;color:var(--ios-text3);font-family:var(--ios-font);line-height:1.6;white-space:pre-wrap;">{{ profile.special_hours }}</pre>{% endif %}</div>{% endif %}
-
-<div class="ios-card" style="margin-bottom:12px;padding:16px;"><div class="ios-card-h">Kontakt</div>
-{% if profile.website %}<p style="font-size:13px;margin-bottom:6px;"><a href="{{ profile.website }}" target="_blank">{{ profile.website }}</a></p>{% endif %}
-{% if profile.email %}<p style="font-size:13px;margin-bottom:6px;">{{ profile.email }}</p>{% endif %}
-{% if profile.phone %}<p style="font-size:13px;margin-bottom:6px;">{{ profile.phone }}</p>{% endif %}
-{% if profile.address %}<p style="font-size:13px;margin-bottom:6px;">{{ profile.address }}</p>{% endif %}
-{% if profile.service_area %}<p style="font-size:12px;color:var(--ios-text3);margin-top:4px;">Einzugsgebiet: {{ profile.service_area }}</p>{% endif %}
-{% if profile.inquiry_url %}<a href="{{ profile.inquiry_url }}" target="_blank" class="ios-btn ios-btn-blue" style="margin-top:8px;display:block;text-align:center;">Anfrage senden</a>{% endif %}
-</div>
-
-{% if profile.category %}<div class="ios-card" style="margin-bottom:12px;padding:16px;"><div class="ios-card-h">Info</div><p style="font-size:13px;">Kategorie: <strong>{{ profile.category }}</strong></p></div>{% endif %}
-</div></div></div>
-
-<div class="ios-section" style="max-width:900px;margin-top:0;"><div class="ios-card"><div class="ios-card-h">Bewertungen ({{ reviews|length }})</div>
-{% for r in reviews %}<div style="padding:12px 0;border-bottom:1px solid var(--ios-border2);"><div style="display:flex;align-items:center;gap:8px;"><strong>{{ r.author.username }}</strong><span style="color:var(--ios-yellow);">{% for i in "12345" %}{% if forloop.counter <= r.rating %}★{% else %}☆{% endif %}{% endfor %}</span><span style="font-size:12px;color:var(--ios-text3);">{{ r.created_at|date:"d.m.Y" }}</span></div>{% if r.comment %}<p style="font-size:14px;color:var(--ios-text2);margin-top:4px;">{{ r.comment }}</p>{% endif %}</div>{% empty %}<p style="font-size:14px;color:var(--ios-text3);">Noch keine Bewertungen.</p>{% endfor %}
-
-{% if user.is_authenticated %}<form method="POST" style="margin-top:16px;border-top:1px solid var(--ios-border2);padding-top:14px;">{% csrf_token %}
-<div class="ios-input-group"><label>Deine Bewertung</label><div style="display:flex;gap:4px;margin-bottom:8px;" id="starSelect">{% for i in "12345" %}<span style="font-size:28px;cursor:pointer;color:var(--ios-border);" onclick="setStars({{ forloop.counter }})" data-star="{{ forloop.counter }}">★</span>{% endfor %}</div><input type="hidden" name="rating" id="ratingVal" value="0"></div>
-<div class="ios-input-group"><textarea name="comment" class="ios-input" rows="3" placeholder="Dein Kommentar..." required></textarea></div>
-<button type="submit" class="ios-btn ios-btn-blue">Bewertung abgeben</button></form>
-<script>function setStars(n){document.getElementById('ratingVal').value=n;document.querySelectorAll('#starSelect span').forEach(function(s,i){s.style.color=i<n?'var(--ios-yellow)':'var(--ios-border)'})}</script>{% endif %}
-</div></div>{% endblock %}
+{% endblock %}
+{% block extra_js %}
+{% if map_lat %}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(function(){
+    var map=L.map('bpMap',{scrollWheelZoom:false}).setView([{{ map_lat }},{{ map_lng }}],14);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap',maxZoom:19}).addTo(map);
+    L.marker([{{ map_lat }},{{ map_lng }}]).addTo(map).bindPopup('<strong>{{ profile.business_name|escapejs }}</strong><br>{{ profile.address|escapejs }}');
+    setTimeout(function(){map.invalidateSize();},180);
+})();
+</script>
+{% endif %}
+<script>
+function setStars(n){
+    document.getElementById('ratingVal').value=n;
+    document.querySelectorAll('#starSelect span').forEach(function(star,i){
+        star.style.color=i<n?'var(--ios-yellow)':'var(--ios-border)';
+    });
+}
+</script>
+{% endblock %}

@@ -1,9 +1,267 @@
-{% extends "base.html" %}{% block title %}JDS Maps{% endblock %}{% block extra_head %}<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<style>#mm{width:100%;height:calc(100vh - 110px);border-radius:var(--ios-radius)}.maps-overlay{position:absolute;top:14px;left:50%;transform:translateX(-50%);z-index:999;width:90%;max-width:500px}.maps-card{background:var(--ios-card-solid);border-radius:var(--ios-radius-lg);padding:12px 16px;box-shadow:var(--ios-shadow-lg)}</style>{% endblock %}
-{% block content %}<div class="ios-section" style="padding:10px 20px;"><div style="position:relative;">
-<div class="maps-overlay"><div class="maps-card"><div style="display:flex;gap:8px;"><input type="text" id="ms" class="ios-input" placeholder="Ort oder Unternehmen suchen..." style="border-radius:var(--ios-radius-pill);font-size:15px;"><button class="ios-btn ios-btn-blue" onclick="searchMap()" style="border-radius:50%;width:38px;height:38px;padding:0;flex-shrink:0;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></button></div><div id="mr" style="font-size:13px;color:var(--ios-text3);margin-top:6px;"></div></div></div>
-<div id="mm"></div></div></div>
-<script>var map=L.map('mm').setView([52.52,13.405],12);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap',maxZoom:19}).addTo(map);
-var locations={{ locations|safe }};var markers=[];locations.forEach(function(l){var m=L.marker([l.latitude,l.longitude]).addTo(map).bindPopup('<strong>'+l.business_name+'</strong><br>'+l.category);markers.push(m)});
-var searchMarker;async function searchMap(){var q=document.getElementById('ms').value.trim();if(!q)return;document.getElementById('mr').textContent='Suche...';try{var r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=3&q='+encodeURIComponent(q));var d=await r.json();if(d.length>0){var best=d[0];map.setView([best.lat,best.lon],14);if(searchMarker)map.removeLayer(searchMarker);searchMarker=L.marker([best.lat,best.lon],{icon:L.icon({iconUrl:'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',iconSize:[25,41],iconAnchor:[12,41]})}).addTo(map).bindPopup('<strong>'+best.display_name.split(',')[0]+'</strong>');document.getElementById('mr').textContent=best.display_name.split(',')[0]}else{document.getElementById('mr').textContent='Keine Ergebnisse'}}catch(e){document.getElementById('mr').textContent='Fehler'}}
-document.getElementById('ms').addEventListener('keydown',function(e){if(e.key==='Enter')searchMap()});</script>{% endblock %}
+{% extends "base.html" %}
+{% block title %}JDS Maps – Unternehmen in deiner Nähe{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"/>
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css"/>
+{% endblock %}
+{% block content %}
+<div class="maps-shell">
+    <aside class="maps-side">
+        <div class="maps-side-head">
+            <div class="maps-title-row">
+                <h1>JDS Maps</h1>
+                <a href="{% url 'present_home' %}" class="ios-btn ios-btn-sm">Profile</a>
+            </div>
+            <p class="maps-sub">Unternehmen und Orte in deiner Nähe</p>
+            <div class="maps-search-row">
+                <input type="text" id="mapsSearch" class="ios-input" placeholder="Name, Kategorie oder Ort suchen" value="{{ initial_q }}" autocomplete="off" aria-label="Unternehmen suchen">
+                <button type="button" class="ios-btn ios-btn-blue" id="mapsNear" title="Meinen Standort verwenden" aria-label="Meinen Standort verwenden">◎</button>
+            </div>
+            <div class="maps-filter-row">
+                <label class="serp-toggle"><input type="checkbox" id="mapsOpen" {% if initial_open %}checked{% endif %}> Jetzt geöffnet</label>
+                <button type="button" class="serp-toggle" id="mapsReset">Zurücksetzen</button>
+            </div>
+            <div class="maps-controls">
+                <select id="mapsRating" class="serp-select" aria-label="Mindestbewertung">
+                    <option value="0">Alle Sterne</option>
+                    <option value="3" {% if initial.rating == 3 %}selected{% endif %}>3+ Sterne</option>
+                    <option value="4" {% if initial.rating == 4 %}selected{% endif %}>4+ Sterne</option>
+                    <option value="4.5" {% if initial.rating == 4.5 %}selected{% endif %}>4,5+ Sterne</option>
+                </select>
+                <select id="mapsSort" class="serp-select" aria-label="Sortierung">
+                    <option value="recommended" {% if initial.sort == "recommended" %}selected{% endif %}>Empfohlen</option>
+                    <option value="rating" {% if initial.sort == "rating" %}selected{% endif %}>Bewertung</option>
+                    <option value="distance" {% if initial.sort == "distance" %}selected{% endif %}>Entfernung</option>
+                    <option value="name" {% if initial.sort == "name" %}selected{% endif %}>Name A–Z</option>
+                </select>
+                <select id="mapsRadius" class="serp-select" aria-label="Umkreis" disabled>
+                    <option value="0">Ohne Umkreis</option>
+                    <option value="5" {% if initial.radius == 5 %}selected{% endif %}>5 km</option>
+                    <option value="10" {% if initial.radius == 10 %}selected{% endif %}>10 km</option>
+                    <option value="25" {% if initial.radius == 25 %}selected{% endif %}>25 km</option>
+                    <option value="50" {% if initial.radius == 50 %}selected{% endif %}>50 km</option>
+                </select>
+            </div>
+            <div class="maps-cats" id="mapsCats">
+                <button type="button" class="ios-tag active" data-cat="">Alle</button>
+                {% for c in categories %}<button type="button" class="ios-tag" data-cat="{{ c.name }}">{{ c.name }} ({{ c.count }})</button>{% endfor %}
+            </div>
+            <div class="maps-count" id="mapsCount">{{ businesses|length }} Unternehmen mit Standort</div>
+        </div>
+        <div class="maps-list" id="mapsList"></div>
+    </aside>
+    <div id="mm" class="maps-canvas"></div>
+</div>
+{{ businesses|json_script:"maps-data" }}
+{{ initial|json_script:"maps-initial" }}
+{% endblock %}
+{% block extra_js %}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+<script>
+(function(){
+    var DATA=JSON.parse(document.getElementById('maps-data').textContent||'[]');
+    var INIT=JSON.parse(document.getElementById('maps-initial').textContent||'{}');
+    var map=L.map('mm',{zoomControl:true,scrollWheelZoom:true}).setView([51.1657,10.4515],6);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap',maxZoom:19}).addTo(map);
+
+    var canCluster=typeof L.markerClusterGroup==='function';
+    var layer=canCluster
+        ? L.markerClusterGroup({showCoverageOnHover:false,maxClusterRadius:44,spiderfyOnMaxZoom:true})
+        : L.featureGroup();
+    layer.addTo(map);
+
+    var markers={};
+    var radiusCircle=null;
+    var state={
+        q:INIT.q||'',
+        cat:INIT.cat||'',
+        open:!!INIT.open,
+        rating:Number(INIT.rating||0),
+        radius:Number(INIT.radius||0),
+        sort:INIT.sort||'recommended',
+        myLat:null,
+        myLng:null
+    };
+    var searchInput=document.getElementById('mapsSearch');
+    var openBox=document.getElementById('mapsOpen');
+    var ratingSelect=document.getElementById('mapsRating');
+    var sortSelect=document.getElementById('mapsSort');
+    var radiusSelect=document.getElementById('mapsRadius');
+    var listEl=document.getElementById('mapsList');
+    var countEl=document.getElementById('mapsCount');
+    var nearBtn=document.getElementById('mapsNear');
+
+    function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+    function stars(rating){var n=Math.max(0,Math.min(5,Math.floor(rating||0)));return '★★★★★'.slice(0,n)+'☆☆☆☆☆'.slice(0,5-n);}
+    function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
+    function distKm(lat1,lon1,lat2,lon2){var R=6371,dLat=(lat2-lat1)*Math.PI/180,dLon=(lon2-lon1)*Math.PI/180;var a=Math.sin(dLat/2)*Math.sin(dLat/2)+Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLon/2)*Math.sin(dLon/2);return R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));}
+
+    function matches(b){
+        if(state.open&&!b.open_now)return false;
+        if(state.cat&&(b.category||'')!==state.cat)return false;
+        if(state.rating&&(b.rating||0)<state.rating)return false;
+        if(state.radius&&state.myLat!=null&&(b._dist==null||b._dist>state.radius))return false;
+        var q=state.q.trim().toLowerCase();
+        if(!q)return true;
+        var hay=[b.name,b.category,b.address,b.city,(b.tags||[]).join(' '),b.description||'',b.today_hours||''].join(' ').toLowerCase();
+        return q.split(/\s+/).every(function(w){return hay.indexOf(w)>=0;});
+    }
+
+    function popupHtml(b){
+        return '<div class="map-pop"><strong>'+esc(b.name)+'</strong>'+
+            '<div>'+esc(b.category)+(b.city?' · '+esc(b.city):'')+'</div>'+
+            '<div>'+esc(b.address||'')+'</div>'+
+            (b.today_hours?'<div>Heute: '+esc(b.today_hours)+'</div>':'')+
+            (b.rating?'<div class="serp-stars">'+stars(b.rating)+' '+esc(b.rating_text)+'</div>':'')+
+            (b._dist!=null?'<div>'+b._dist.toFixed(1).replace('.',',')+' km entfernt</div>':'')+
+            '<div class="map-pop-actions"><a href="'+esc(b.url)+'">Profil</a>'+(b.route_url?'<a href="'+esc(b.route_url)+'" target="_blank" rel="noopener">Route</a>':'')+'</div></div>';
+    }
+
+    function highlight(id){
+        listEl.querySelectorAll('.maps-biz').forEach(function(c){c.classList.remove('active');});
+        var card=document.getElementById('biz-'+id);
+        if(card){card.classList.add('active');card.scrollIntoView({block:'nearest',behavior:'smooth'});}
+    }
+
+    function card(b){
+        var wrap=el('div','maps-biz');
+        wrap.id='biz-'+b.id;
+        var top=el('div','maps-biz-top');
+        var logo=el('div','maps-biz-logo');
+        if(b.logo){var img=document.createElement('img');img.src=b.logo;img.alt='';logo.appendChild(img);}
+        else logo.textContent=(b.name||'?').slice(0,1).toUpperCase();
+        top.appendChild(logo);
+
+        var info=el('div','maps-biz-info');
+        info.appendChild(el('div','maps-biz-name',b.name));
+        var meta=[b.category,b.city].filter(Boolean).join(' · ');
+        if(meta)info.appendChild(el('div','maps-biz-meta',meta));
+        var rating=el('div','maps-biz-rating');
+        if(b.rating){
+            rating.appendChild(el('span','serp-stars',stars(b.rating)));
+            rating.appendChild(el('span','',''+b.rating_text+' ('+b.reviews+')'));
+        }else{
+            rating.appendChild(el('span','serp-muted','Noch keine Bewertungen'));
+        }
+        if(b.open_now===true)rating.appendChild(el('span','serp-status open','● Geöffnet'));
+        else if(b.open_now===false)rating.appendChild(el('span','serp-status closed','● Geschlossen'));
+        info.appendChild(rating);
+        if(b.today_hours)info.appendChild(el('div','maps-biz-hours','Heute '+b.today_hours));
+        if(b._dist!=null)info.appendChild(el('div','maps-biz-meta maps-dist',b._dist.toFixed(1).replace('.',',')+' km entfernt'));
+        top.appendChild(info);
+        wrap.appendChild(top);
+
+        if(b.address)wrap.appendChild(el('div','maps-biz-meta',b.address));
+        if(b.service_count)wrap.appendChild(el('div','maps-biz-meta',b.service_count+' Leistung'+(b.service_count===1?'':'en')));
+        if(b.review_snippet)wrap.appendChild(el('div','maps-biz-review','„'+b.review_snippet+'“'));
+
+        var actions=el('div','maps-biz-actions');
+        var profile=document.createElement('a');profile.href=b.url;profile.textContent='Profil';actions.appendChild(profile);
+        if(b.phone){var tel=document.createElement('a');tel.href='tel:'+b.phone;tel.textContent='Anrufen';actions.appendChild(tel);}
+        if(b.route_url){var route=document.createElement('a');route.href=b.route_url;route.target='_blank';route.rel='noopener';route.textContent='Route';actions.appendChild(route);}
+        wrap.appendChild(actions);
+
+        wrap.addEventListener('click',function(e){
+            if(e.target.closest('a'))return;
+            map.setView([b.lat,b.lng],15);
+            if(markers[b.id])markers[b.id].openPopup();
+            highlight(b.id);
+        });
+        return wrap;
+    }
+
+    function render(){
+        var items=DATA.map(function(b){
+            var copy=Object.assign({},b);
+            if(state.myLat!=null&&b.lat!=null)copy._dist=distKm(state.myLat,state.myLng,b.lat,b.lng);
+            return copy;
+        }).filter(matches);
+
+        items.sort(function(a,b){
+            if(state.sort==='distance'&&state.myLat!=null)return (a._dist==null?1e9:a._dist)-(b._dist==null?1e9:b._dist);
+            if(state.sort==='rating')return (b.rating||0)-(a.rating||0)||a.name.localeCompare(b.name,'de');
+            if(state.sort==='name')return a.name.localeCompare(b.name,'de');
+            if(!!a.open_now!==!!b.open_now)return a.open_now?-1:1;
+            return (b.rating||0)-(a.rating||0)||a.name.localeCompare(b.name,'de');
+        });
+
+        layer.clearLayers();markers={};listEl.innerHTML='';
+        items.forEach(function(b){
+            var color=b.open_now===false?'#ff3b30':(b.open_now?'#34c759':'#8e8e93');
+            var marker=L.circleMarker([b.lat,b.lng],{radius:8,color:'#fff',weight:2,fillColor:color,fillOpacity:1}).addTo(layer);
+            marker.bindPopup(popupHtml(b));
+            marker.on('click',function(){highlight(b.id);});
+            markers[b.id]=marker;
+            listEl.appendChild(card(b));
+        });
+
+        if(radiusCircle){map.removeLayer(radiusCircle);radiusCircle=null;}
+        if(state.myLat!=null&&state.radius){
+            radiusCircle=L.circle([state.myLat,state.myLng],{radius:state.radius*1000,color:'#007aff',weight:1,fillColor:'#007aff',fillOpacity:.06}).addTo(map);
+        }
+
+        var parts=[items.length+' von '+DATA.length+' Unternehmen'];
+        if(state.cat)parts.push(state.cat);
+        if(state.rating)parts.push(state.rating.toString().replace('.',',')+'+ Sterne');
+        if(state.radius&&state.myLat!=null)parts.push(state.radius+' km');
+        countEl.textContent=parts.join(' · ');
+        if(items.length){map.fitBounds(layer.getBounds().pad(0.12),{maxZoom:14});}
+        else listEl.appendChild(el('div','maps-empty','Keine Unternehmen für diese Filter gefunden.'));
+        map.invalidateSize();
+    }
+
+    searchInput.value=state.q;
+    openBox.checked=state.open;
+    ratingSelect.value=String(state.rating||0);
+    sortSelect.value=state.sort;
+    radiusSelect.value=String(state.radius||0);
+
+    document.querySelectorAll('#mapsCats .ios-tag').forEach(function(btn){
+        btn.classList.toggle('active',(btn.getAttribute('data-cat')||'')===state.cat);
+        btn.addEventListener('click',function(){
+            document.querySelectorAll('#mapsCats .ios-tag').forEach(function(b){b.classList.remove('active');});
+            btn.classList.add('active');
+            state.cat=btn.getAttribute('data-cat')||'';
+            render();
+        });
+    });
+
+    var timer=null;
+    searchInput.addEventListener('input',function(){
+        clearTimeout(timer);
+        timer=setTimeout(function(){state.q=searchInput.value;render();},140);
+    });
+    openBox.addEventListener('change',function(){state.open=openBox.checked;render();});
+    ratingSelect.addEventListener('change',function(){state.rating=Number(ratingSelect.value)||0;render();});
+    sortSelect.addEventListener('change',function(){state.sort=sortSelect.value;render();});
+    radiusSelect.addEventListener('change',function(){state.radius=Number(radiusSelect.value)||0;render();});
+
+    nearBtn.addEventListener('click',function(){
+        if(!navigator.geolocation){alert('Standortbestimmung wird nicht unterstützt.');return;}
+        nearBtn.disabled=true;
+        navigator.geolocation.getCurrentPosition(function(pos){
+            state.myLat=pos.coords.latitude;state.myLng=pos.coords.longitude;
+            if(!state.radius){state.radius=10;radiusSelect.value='10';}
+            radiusSelect.disabled=false;
+            nearBtn.disabled=false;nearBtn.classList.add('active');
+            map.setView([state.myLat,state.myLng],12);
+            render();
+        },function(){nearBtn.disabled=false;alert('Standort konnte nicht ermittelt werden.');},{timeout:9000});
+    });
+
+    document.getElementById('mapsReset').addEventListener('click',function(){
+        state={q:'',cat:'',open:false,rating:0,radius:0,sort:'recommended',myLat:null,myLng:null};
+        searchInput.value='';openBox.checked=false;ratingSelect.value='0';sortSelect.value='recommended';radiusSelect.value='0';radiusSelect.disabled=true;
+        nearBtn.classList.remove('active');
+        document.querySelectorAll('#mapsCats .ios-tag').forEach(function(b){b.classList.toggle('active',(b.getAttribute('data-cat')||'')==='');});
+        if(radiusCircle){map.removeLayer(radiusCircle);radiusCircle=null;}
+        render();
+    });
+
+    render();
+    setTimeout(function(){map.invalidateSize();},200);
+})();
+</script>
+{% endblock %}

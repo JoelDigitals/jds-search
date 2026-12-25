@@ -5,10 +5,10 @@
 
     <div class="ios-card" style="margin-bottom:18px;">
         <div class="ios-card-h">Schritt 1: ForwardEmail.net einrichten (2 min)</div>
-        <p style="font-size:14px;color:var(--ios-text2);margin-bottom:10px;"><a href="https://forwardemail.net" target="_blank">ForwardEmail.net</a> ist kostenlos fur Custom-Domain-Mail-Weiterleitung.</p>
+        <p style="font-size:14px;color:var(--ios-text2);margin-bottom:10px;"><a href="https://forwardemail.net" target="_blank">ForwardEmail.net</a> ist kostenlos für Custom-Domain-Mail-Weiterleitung.</p>
         <div style="background:var(--ios-bg);padding:14px;border-radius:8px;line-height:1.8;font-size:14px;">
             1. <strong>Account erstellen</strong> auf <a href="https://forwardemail.net" target="_blank">forwardemail.net</a><br>
-            2. <strong>Domain hinzufugen</strong>: jds-search.de<br>
+            2. <strong>Domain hinzufügen</strong>: jds-search.de<br>
             3. Domain verifizieren (per TXT-Record – wird dir angezeigt)<br>
             4. <strong>Aliase</strong> anlegen:<br>
             &nbsp;&nbsp;&nbsp;<code>*@jds-search.de</code> → Webhook <code>https://DEIN-SERVER/mail/webhook/</code><br><br>
@@ -23,7 +23,7 @@
             <strong>Render.com</strong>: <code>https://jds-search.onrender.com/mail/webhook/</code><br>
             <strong>Eigener Server</strong>: <code>https://jds-search.de/mail/webhook/</code><br><br>
             Der Webhook-Endpunkt ist bereits eingebaut unter <code>/mail/webhook/</code><br>
-            Er empfangt POST-Requests mit <code>from, to, subject, text</code> und stellt Mails automatisch zu.
+            Er empfängt POST-Requests mit <code>from, to, subject, text</code> und stellt Mails automatisch zu.
         </div>
     </div>
 
@@ -44,11 +44,11 @@
         <div class="ios-card-h">So funktioniert's im Betrieb</div>
         <div style="font-size:13px;color:var(--ios-text2);line-height:1.8;">
             <strong>GMX-Nutzer</strong> schreibt an <code>joel@jds-search.de</code><br>
-            → ForwardEmail.net empfangt die Mail<br>
+            → ForwardEmail.net empfängt die Mail<br>
             → Leitet sie per POST an <code>/mail/webhook/</code><br>
             → JDS erkennt <code>joel</code> → sucht Nutzer "joel"<br>
             → Mail erscheint in Joels JDS-Posteingang<br><br>
-            <strong>Funktioniert fur ALLE Nutzer.</strong> Einmal eingerichtet, nie wieder anfassen.
+            <strong>Funktioniert für ALLE Nutzer.</strong> Einmal eingerichtet, nie wieder anfassen.
         </div>
     </div>
 </div>{% endblock %}

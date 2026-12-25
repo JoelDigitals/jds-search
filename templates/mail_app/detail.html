@@ -1,8 +1,15 @@
 {% extends "base.html" %}{% block title %}{{ email.subject }} – JDS Mail{% endblock %}{% block content %}
-<div class="ios-section" style="max-width:740px;">
-    <div style="display:flex;gap:8px;margin-bottom:16px;"><a href="{% url 'mail_home' %}" class="ios-btn ios-btn-sm">Posteingang</a><a href="{% url 'mail_action' email.pk 'archive' %}" class="ios-btn ios-btn-sm">Archivieren</a><a href="{% url 'mail_action' email.pk 'trash' %}" class="ios-btn ios-btn-red ios-btn-sm">Loschen</a></div>
-    <div class="ios-card"><h1 style="font-size:22px;font-weight:600;margin-bottom:16px;">{{ email.subject }}</h1>
-        <div style="display:flex;gap:20px;flex-wrap:wrap;font-size:13px;color:var(--ios-text3);margin-bottom:20px;padding-bottom:16px;border-bottom:1px solid var(--ios-border2);"><span><strong>Von:</strong> {{ email.sender }}</span><span><strong>An:</strong> {{ email.recipient }}</span><span>{{ email.created_at|date:"d.m.Y H:i" }}</span></div>
-        <div style="font-size:15px;line-height:1.6;">{{ email.body|linebreaksbr }}</div>
+<div class="ios-mail-wrap">{% include "mail_app/_side.html" %}
+    <div class="ios-mail-main mail-read">
+        <div class="mail-tools">
+            <a href="{% url 'mail_folder' email.folder %}" class="ios-btn ios-btn-sm"><svg class="ic"><use href="#i-left"/></svg>Zurück</a>
+            {% if email.folder != 'sent' %}<a href="{% url 'mail_compose' %}?reply={{ email.pk }}" class="ios-btn ios-btn-blue ios-btn-sm">Antworten</a>{% endif %}
+            {% if email.folder == 'trash' or email.folder == 'archive' or email.folder == 'spam' %}<button class="ios-btn ios-btn-sm" data-post="{% url 'mail_action' email.pk 'inbox' %}">In den Posteingang</button>{% endif %}
+            {% if email.folder == 'inbox' %}<button class="ios-btn ios-btn-sm" data-post="{% url 'mail_action' email.pk 'unread' %}">Als ungelesen</button><button class="ios-btn ios-btn-sm" data-post="{% url 'mail_action' email.pk 'archive' %}">Archivieren</button><button class="ios-btn ios-btn-sm" data-post="{% url 'mail_action' email.pk 'spam' %}">Spam</button>{% endif %}
+            {% if email.folder == 'trash' %}<button class="ios-btn ios-btn-red ios-btn-sm" data-post="{% url 'mail_action' email.pk 'delete' %}" data-confirm="Diese E-Mail endgültig löschen?">Endgültig löschen</button>{% else %}<button class="ios-btn ios-btn-red ios-btn-sm" data-post="{% url 'mail_action' email.pk 'trash' %}">Löschen</button>{% endif %}
+        </div>
+        <article class="ios-card"><h1>{{ email.subject }}</h1>
+            <div class="mail-meta"><span class="ios-avatar">{{ email.sender|slice:":1"|upper }}</span><div><strong>{{ email.sender }}</strong><small>an {{ email.recipient }}</small></div><time>{{ email.created_at|date:"j. F Y, H:i" }}</time></div>
+            <div class="mail-body">{{ email.body|urlizetrunc:60|linebreaksbr }}</div></article>
     </div>
 </div>{% endblock %}

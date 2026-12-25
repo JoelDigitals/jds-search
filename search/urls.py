@@ -14,9 +14,9 @@ urlpatterns = [
     path("ads/create/", views.ads_create, name="ads_create"),
     path("ads/click/<int:ad_id>/", views.ad_click, name="ad_click"),
     path("wallet/topup/", views.wallet_topup, name="wallet_topup"),
-    path("wallet/stripe/", views.stripe_checkout, name="stripe_checkout"),
     path("maps/", views.maps_view, name="maps_view"),
     path("privacy/", views.privacy_view, name="privacy"),
     path("dns-guide/", views.dns_guide, name="dns_guide"),
     path("sitemap.xml", views.sitemap_view, name="sitemap"),
+    path("robots.txt", views.robots_view, name="robots"),
 ]

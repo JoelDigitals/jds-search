@@ -1,50 +1,433 @@
-{% extends "base.html" %}{% block title %}{% if query %}{{ query }} – JDS{% else %}JDS Search{% endif %}{% endblock %}
+{% extends "base.html" %}
+{% load search_extras %}
+{% block title %}{% if query %}{{ query }} – JDS Suche{% else %}Entdecken – JDS{% endif %}{% endblock %}
+{% block extra_head %}
+{% if map_points %}<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>{% endif %}
+{% endblock %}
 {% block content %}
-<div style="display:flex;max-width:1100px;margin:0 auto;gap:20px;">
-<div class="ios-serp" style="flex:1;max-width:740px;">
-    <form method="GET"><div class="ios-serp-bar">
-        <a href="{% url 'landing' %}" class="ios-serp-logo"><span>J</span>DS</a>
-        <svg class="ios-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input type="text" name="q" class="ios-search-input" value="{{ query }}" autofocus>
-        <button type="submit" class="ios-search-submit">Suchen</button>
-    </div></form>
-    <div class="ios-serp-tabs">
-        <a href="?q={{ query }}" class="ios-serp-tab active">Alle</a>
-        <a href="{% url 'maps_view' %}" class="ios-serp-tab">Maps</a>
-        <a href="{% url 'news' %}" class="ios-serp-tab">News</a>
-        {% if user.is_authenticated %}<a href="{% url 'search_history' %}" class="ios-serp-tab">Verlauf</a>{% endif %}
+<div class="serp-layout">
+<main class="serp-main">
+    <div class="serp-search-wrap">
+        <form method="GET" action="{% url 'search_home' %}" id="serpForm" autocomplete="off">
+            <div class="ios-serp-bar">
+                <a href="{% url 'landing' %}" class="ios-serp-logo"><span>J</span>DS</a>
+                <svg class="ios-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <input type="text" name="q" id="serpInput" class="ios-search-input" value="{{ query }}" autofocus autocomplete="off" placeholder="Web, Unternehmen, Orte, Produkte durchsuchen">
+                <button type="submit" class="ios-search-submit">Suchen</button>
+            </div>
+        </form>
+        <div class="ios-ac-drop" id="serpAC"></div>
     </div>
-    {% if results %}
-        {% if ai_answer %}<div class="ios-card" style="margin-bottom:14px;background:rgba(0,122,255,0.04);border-color:rgba(0,122,255,0.15);"><div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;"><div style="width:22px;height:22px;background:var(--ios-blue);border-radius:6px;display:flex;align-items:center;justify-content:center;"><span style="color:#fff;font-size:12px;font-weight:700;">AI</span></div><span style="font-size:13px;font-weight:600;color:var(--ios-blue);">JDS KI-Antwort</span></div><p style="font-size:14px;line-height:1.5;color:var(--ios-text2);">{{ ai_answer }}</p></div>{% endif %}
-        <div class="ios-serp-stats">Ungefahr {{ total }} Ergebnisse (Seite {{ page }})</div>
-        {% for item in results %}
-            {% if item.0 == 'ad' %}<a href="/search/ads/click/{{ item.1.id }}/" target="_blank" class="ios-ad"><div class="ios-ad-label">Gesponsert</div><div class="ios-ad-title">{{ item.1.title }}</div><div class="ios-ad-desc">{{ item.1.description }}</div><div class="ios-ad-url">{{ item.1.target_url|truncatechars:50 }}</div></a>
-            {% else %}<div class="ios-result"><div class="ios-result-url"><cite>{{ item.1.url|truncatechars:65 }}</cite>{% if item.1.is_verified %} <span style="color:var(--ios-green);font-size:10px;">&#10003;</span>{% endif %}</div>
-            <a href="{{ item.1.url }}" class="ios-result-title">{{ item.1.title }}</a>
-            <div class="ios-result-snippet">{{ item.1.description|truncatechars:200 }}</div>
-            <div class="ios-result-meta"><span>{{ item.1.category }}</span><span>{{ item.1.domain }}</span><span>{{ item.1.indexed_at|date:"d.m.Y" }}</span></div></div>{% endif %}
-        {% endfor %}
-        <div class="ios-pages">{% if page > 1 %}<a href="?q={{ query }}&page={{ page|add:-1 }}" class="ios-page"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg></a>{% endif %}<span class="ios-page current">{{ page }}</span>{% if has_next %}<a href="?q={{ query }}&page={{ page|add:1 }}" class="ios-page"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg></a>{% endif %}</div>
-    {% elif query %}<div class="ios-empty"><p><strong>Keine Ergebnisse</strong></p><p style="font-size:14px;">Uberprufe die Schreibweise oder versuche allgemeinere Begriffe.</p>{% if user.is_authenticated %}<a href="{% url 'search_admin' %}" class="ios-btn ios-btn-blue" style="margin-top:12px;">Seite indexieren</a>{% endif %}</div>
-    {% else %}<div class="ios-empty" style="padding-top:80px;"><p>Suchbegriff eingeben</p></div>{% endif %}
-</div>
 
-{% if biz_profiles %}<div style="width:380px;flex-shrink:0;padding-top:20px;">
-    {% for bp in biz_profiles %}<div class="ios-knowledge" style="margin-bottom:16px;">
-        {% if bp.latitude and bp.longitude %}<div id="kmap{{ forloop.counter }}" style="height:160px;"></div>
-        <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-        <script>var m{{ forloop.counter }}=L.map('kmap{{ forloop.counter }}').setView([{{ bp.latitude }},{{ bp.longitude }}],14);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'OSM',maxZoom:19}).addTo(m{{ forloop.counter }});L.marker([{{ bp.latitude }},{{ bp.longitude }}]).addTo(m{{ forloop.counter }}).bindPopup('{{ bp.business_name|escapejs }}')</script>{% endif %}
-        <div class="ios-k-body">
-            <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px;">{% if bp.logo_url %}<img src="{{ bp.logo_url }}" style="width:48px;height:48px;border-radius:8px;object-fit:cover;">{% else %}<div style="width:48px;height:48px;border-radius:8px;background:var(--ios-bg);display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;color:var(--ios-text3);">{{ bp.business_name|slice:':1' }}</div>{% endif %}<div><div class="ios-k-title" style="font-size:18px;">{{ bp.business_name }}</div>{% if bp.category %}<div style="font-size:12px;color:var(--ios-text3);">{{ bp.category }}</div>{% endif %}</div></div>
-            {% if bp.average_rating > 0 %}<div style="margin-bottom:8px;"><span style="color:var(--ios-yellow);">{% for i in "12345" %}{% if forloop.counter <= bp.average_rating %}★{% else %}☆{% endif %}{% endfor %}</span> <span style="font-size:13px;">{{ bp.average_rating }} ({{ bp.review_count }})</span></div>{% endif %}
-            <div class="ios-k-desc" style="font-size:13px;">{{ bp.description|truncatechars:150 }}</div>
-            <div style="margin-top:10px;">{% if bp.is_open_now %}<span style="color:var(--ios-green);font-size:13px;font-weight:600;">● Jetzt geoffnet</span>{% elif bp.is_open_now == False %}<span style="color:var(--ios-red);font-size:13px;font-weight:600;">● Geschlossen</span>{% endif %}</div>
-            {% if bp.opening_hours %}<div class="ios-k-fact"><span class="ios-k-fact-label">Offnungszeiten</span><span style="font-size:12px;">{{ bp.opening_hours|linebreaksbr|truncatechars:80 }}</span></div>{% endif %}
-            {% if bp.address %}<div class="ios-k-fact"><span class="ios-k-fact-label">Adresse</span><span style="font-size:12px;">{{ bp.address }}</span></div>{% endif %}
-            {% if bp.phone %}<div class="ios-k-fact"><span class="ios-k-fact-label">Telefon</span><span style="font-size:12px;">{{ bp.phone }}</span></div>{% endif %}
-            {% if bp.website %}<div class="ios-k-fact"><span class="ios-k-fact-label">Website</span><a href="{{ bp.website }}" target="_blank" style="font-size:12px;">{{ bp.website|truncatechars:40 }}</a></div>{% endif %}
-            <div style="margin-top:10px;display:flex;gap:6px;"><a href="{% url 'present_profile' bp.user.username %}" class="ios-btn ios-btn-sm" style="font-size:12px;">Zum Profil</a>{% if bp.inquiry_url %}<a href="{{ bp.inquiry_url }}" target="_blank" class="ios-btn ios-btn-blue ios-btn-sm" style="font-size:12px;">Anfrage</a>{% endif %}</div>
+    {% if query %}
+    <div class="serp-tabs-row">
+        <div class="ios-serp-tabs">
+            {% for tab in tabs %}<a href="{{ tab.url }}" class="ios-serp-tab{% if tab.active %} active{% endif %}{% if tab.count == 0 and not tab.active %} is-empty{% endif %}">{{ tab.label }}<span class="serp-tab-count">{{ tab.count }}</span></a>{% endfor %}
         </div>
-    </div>{% endfor %}
-</div>{% endif %}
-</div>{% endblock %}
+    </div>
+    {% endif %}
+
+    {% if query %}
+    <form method="GET" action="{% url 'search_home' %}" class="serp-filterbar">
+        <input type="hidden" name="q" value="{{ query }}">
+        {% if active_type != "all" %}<input type="hidden" name="type" value="{{ active_type }}">{% endif %}
+        {% if active_cat %}<input type="hidden" name="cat" value="{{ active_cat }}">{% endif %}
+        {% if verified %}<input type="hidden" name="verified" value="1">{% endif %}
+        {% if open_only %}<input type="hidden" name="open" value="1">{% endif %}
+        {% if min_rating %}<input type="hidden" name="rating" value="{{ min_rating|stringformat:"g" }}">{% endif %}
+        {% if radius_km %}<input type="hidden" name="radius" value="{{ radius_km|stringformat:"g" }}">{% endif %}
+        {% if has_location %}<input type="hidden" name="lat" value="{{ request.GET.lat }}"><input type="hidden" name="lng" value="{{ request.GET.lng }}">{% endif %}
+        <label class="serp-select-label">Sortieren
+            <select name="sort" class="serp-select" onchange="this.form.submit()">
+                <option value="relevance" {% if sort == "relevance" %}selected{% endif %}>Relevanz</option>
+                <option value="newest" {% if sort == "newest" %}selected{% endif %}>Neueste</option>
+                <option value="rating" {% if sort == "rating" %}selected{% endif %}>Bewertung</option>
+                <option value="reviews" {% if sort == "reviews" %}selected{% endif %}>Beliebteste</option>
+                <option value="distance" {% if sort == "distance" %}selected{% endif %}>Entfernung</option>
+            </select>
+        </label>
+        {% if show_business_filters %}
+        <label class="serp-select-label">Bewertung
+            <select name="rating" class="serp-select" onchange="this.form.submit()">
+                <option value="">Alle</option>
+                <option value="3" {% if min_rating == 3 %}selected{% endif %}>3+ Sterne</option>
+                <option value="4" {% if min_rating == 4 %}selected{% endif %}>4+ Sterne</option>
+                <option value="4.5" {% if min_rating == 4.5 %}selected{% endif %}>4,5+ Sterne</option>
+            </select>
+        </label>
+        {% endif %}
+        {% if has_location %}
+        <label class="serp-select-label">Umkreis
+            <select name="radius" class="serp-select" onchange="this.form.submit()">
+                <option value="">Ohne</option>
+                <option value="5" {% if radius_km == 5 %}selected{% endif %}>5 km</option>
+                <option value="10" {% if radius_km == 10 %}selected{% endif %}>10 km</option>
+                <option value="25" {% if radius_km == 25 %}selected{% endif %}>25 km</option>
+                <option value="50" {% if radius_km == 50 %}selected{% endif %}>50 km</option>
+            </select>
+        </label>
+        {% endif %}
+        <a href="{{ open_url }}" class="serp-toggle{% if open_only %} active{% endif %}">Jetzt geöffnet</a>
+        <a href="{{ verified_url }}" class="serp-toggle{% if verified %} active{% endif %}">Verifiziert</a>
+        <button type="button" class="serp-toggle" onclick="nearMe()">In meiner Nähe</button>
+        {% if has_filters %}<a href="{{ reset_url }}" class="serp-reset">Zurücksetzen</a>{% endif %}
+    </form>
+
+    {% if categories %}
+    <div class="serp-cats">
+        <a href="{{ cat_all_url }}" class="ios-tag{% if not active_cat %} active{% endif %}">Alle Kategorien</a>
+        {% for c in categories %}<a href="{{ c.url }}" class="ios-tag{% if c.active %} active{% endif %}">{{ c.name }} <span class="serp-cat-count">{{ c.count }}</span></a>{% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="serp-stats-line">
+        <span><strong>{{ total }}</strong> Ergebnisse{% if active_type != "all" %} in {{ active_type_label }}{% endif %} · {{ query_time }} Sek.</span>
+        {% if has_location %}<span class="serp-loc">Standort berücksichtigt</span>{% endif %}
+    </div>
+
+    {% if answer %}
+    <div class="serp-ai" id="serpAi">
+        <div class="serp-ai-head"><svg class="ic"><use href="#i-ai"/></svg><span id="serpAiTitle">Kurzüberblick</span><button type="button" class="ios-btn ios-btn-sm" id="serpAiGo">Mit JDAI zusammenfassen</button></div>
+        <div class="serp-ai-text" id="serpAiText"><p>{{ answer.text }}</p></div>
+        {% if answer.facts %}<div class="serp-ai-facts">{% for fact in answer.facts %}<span class="serp-ai-fact">{{ fact }}</span>{% endfor %}</div>{% endif %}
+        {% if answer.sources %}<div class="serp-sources"><span>Quellen:</span>{% for s in answer.sources %}<a href="{{ s.url }}" class="serp-source">{{ s.title|truncatechars:28 }}</a>{% endfor %}</div>{% endif %}
+    </div>
+    {% endif %}
+
+    {% if correction %}<div class="serp-suggest">Meinten Sie <a href="?q={{ correction|urlencode }}">{{ correction }}</a>?</div>{% endif %}
+
+    {% if results %}
+    <div class="serp-results">
+    {% for item in results %}
+        {% if item.0 == "ad" %}
+        <a href="{% url 'ad_click' item.1.id %}" target="_blank" rel="noopener" class="ios-ad">
+            <div class="ios-ad-label">Gesponsert</div>
+            <div class="ios-ad-title">{{ item.1.title }}</div>
+            <div class="ios-ad-desc">{{ item.1.description }}</div>
+            <div class="ios-ad-url">{{ item.1.target_url|truncatechars:50 }}</div>
+        </a>
+        {% else %}
+        {% with hit=item.1 %}
+            {% if hit.type == "business" %}
+            <article class="serp-hit serp-biz">
+                <div class="serp-biz-head">
+                    <a href="{{ hit.url }}" class="serp-biz-logo">{% if hit.logo %}<img src="{{ hit.logo }}" alt="">{% else %}{{ hit.title|slice:":1" }}{% endif %}</a>
+                    <div class="serp-biz-info">
+                        <div class="serp-eyebrow"><span class="serp-kind">Unternehmen</span>{% if hit.category %}<span>{{ hit.category }}</span>{% endif %}{% if hit.city %}<span>{{ hit.city }}</span>{% endif %}{% if hit.distance_text %}<span class="serp-dist">{{ hit.distance_text }}</span>{% endif %}</div>
+                        <a href="{{ hit.url }}" class="serp-result-title">{{ hit.title|highlight:query }}</a>
+                        <div class="serp-biz-rating">
+                            {% if hit.rating %}<span class="serp-stars">{% for i in "12345" %}{% if forloop.counter <= hit.rating %}★{% else %}☆{% endif %}{% endfor %}</span><span class="serp-rating-text">{{ hit.rating_text }} ({{ hit.reviews }})</span>{% else %}<span class="serp-muted">Noch keine Bewertungen</span>{% endif %}
+                            {% if hit.open_now %}<span class="serp-status open">● Jetzt geöffnet</span>{% elif hit.open_now == False %}<span class="serp-status closed">● Geschlossen</span>{% endif %}
+                        </div>
+                        {% if hit.badges %}<div class="serp-badges">{% for badge in hit.badges %}<span class="serp-badge{% if badge == 'Top bewertet' %} top{% elif badge == 'Neu' %} new{% elif badge == 'Notdienst' %} service{% endif %}">{{ badge }}</span>{% endfor %}</div>{% endif %}
+                    </div>
+                </div>
+                <p class="serp-result-snippet">{{ hit.description|truncatechars:240|highlight:query }}</p>
+                <div class="serp-facts">
+                    {% if hit.address %}<span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/><circle cx="12" cy="10" r="3"/></svg>{{ hit.address }}</span>{% endif %}
+                    {% if hit.phone %}<span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07 19.5 19.5 0 01-6-6A19.79 19.79 0 012.12 4.18 2 2 0 014.11 2h3a2 2 0 012 1.72 12.84 12.84 0 00.7 2.81 2 2 0 01-.45 2.11L8.09 9.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45 12.84 12.84 0 002.81.7A2 2 0 0122 16.92z"/></svg>{{ hit.phone }}</span>{% endif %}
+                    {% if hit.hours %}<span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>{% if hit.today_hours %}Heute {{ hit.today_hours }}{% else %}{{ hit.hours|truncatechars:38 }}{% endif %}</span>{% endif %}
+                </div>
+                {% if hit.tag_list %}<div class="serp-tags">{% for tag in hit.tag_list %}<span class="serp-tag">{{ tag }}</span>{% endfor %}</div>{% endif %}
+                {% if hit.service_matches %}<div class="serp-service-match">Passende Leistung: {% for service in hit.service_matches %}<span>{{ service }}</span>{% endfor %}</div>{% endif %}
+                {% if hit.review_snippet %}<blockquote class="serp-review">„{{ hit.review_snippet }}“{% if hit.review_author %}<cite>— {{ hit.review_author }}</cite>{% endif %}</blockquote>{% endif %}
+                <div class="serp-actions">
+                    <a href="{{ hit.url }}" class="ios-btn ios-btn-sm ios-btn-blue">Profil ansehen</a>
+                    {% if hit.phone %}<a href="tel:{{ hit.phone }}" class="ios-btn ios-btn-sm">Anrufen</a>{% endif %}
+                    {% if hit.has_location %}<a href="{% url 'maps_view' %}?q={{ hit.title|urlencode }}" class="ios-btn ios-btn-sm">Auf Karte</a>{% endif %}
+                    {% if hit.website %}<a href="{{ hit.website }}" target="_blank" rel="noopener" class="ios-btn ios-btn-sm">Website</a>{% endif %}
+                </div>
+            </article>
+            {% elif hit.type == "product" %}
+            <article class="serp-hit serp-product">
+                <div class="serp-product-head">
+                    {% if hit.image %}<img src="{{ hit.image }}" class="serp-product-img" alt="">{% else %}<div class="serp-product-img serp-product-ph">{{ hit.title|slice:":1" }}</div>{% endif %}
+                    <div style="flex:1;min-width:0;">
+                        <div class="serp-eyebrow"><span class="serp-kind">Produkt</span><span>{{ hit.category }}</span></div>
+                        <a href="{{ hit.url }}" class="serp-result-title">{{ hit.title|highlight:query }}</a>
+                        <div class="serp-price">{{ hit.price_text }} €</div>
+                        <p class="serp-result-snippet">{{ hit.description|truncatechars:180 }}</p>
+                        <div class="serp-result-meta"><span>Verkäufer: {{ hit.seller }}</span><span>{{ hit.date }}</span></div>
+                    </div>
+                </div>
+            </article>
+            {% elif hit.type == "news" %}
+            <article class="serp-hit serp-news">
+                <div class="serp-eyebrow"><span class="serp-kind">News</span><span>{{ hit.source }}</span><span>{{ hit.date }}</span></div>
+                <a href="{{ hit.url }}" class="serp-result-title">{{ hit.title|highlight:query }}</a>
+                <p class="serp-result-snippet">{{ hit.description|truncatechars:220|highlight:query }}</p>
+            </article>
+            {% else %}
+            <article class="serp-hit">
+                <div class="serp-result-url"><cite>{{ hit.url|truncatechars:72 }}</cite>{% if hit.verified %}<span class="serp-verified">✓ Verifiziert</span>{% endif %}</div>
+                <a href="{{ hit.url }}" class="serp-result-title">{{ hit.title|highlight:query }}</a>
+                <p class="serp-result-snippet">{{ hit.description|truncatechars:230|highlight:query }}</p>
+                <div class="serp-result-meta"><span>{{ hit.category }}</span><span>{{ hit.domain }}</span>{% if hit.provider %}<span class="serp-live">{{ hit.provider }}</span>{% endif %}<span>{{ hit.date }}</span></div>
+            </article>
+            {% endif %}
+        {% endwith %}
+        {% endif %}
+    {% endfor %}
+    </div>
+
+    {% if page_links %}
+    <div class="ios-pages">
+        {% if prev_url %}<a href="{{ prev_url }}" class="ios-page" aria-label="Vorherige Seite"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg></a>{% endif %}
+        {% for p in page_links %}{% if p.gap %}<span class="serp-gap">…</span>{% elif p.current %}<span class="ios-page current">{{ p.number }}</span>{% else %}<a href="{{ p.url }}" class="ios-page">{{ p.number }}</a>{% endif %}{% endfor %}
+        {% if next_url %}<a href="{{ next_url }}" class="ios-page" aria-label="Nächste Seite"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg></a>{% endif %}
+    </div>
+    {% endif %}
+
+    {% if related_searches %}
+    <div class="serp-related">
+        <h3>Ähnliche Suchanfragen</h3>
+        <div class="serp-chip-wrap">{% for term in related_searches %}<a href="?q={{ term|urlencode }}" class="ios-tag">{{ term }}</a>{% endfor %}</div>
+    </div>
+    {% endif %}
+
+    {% else %}
+    <div class="serp-empty">
+        <h2>Keine Ergebnisse für „{{ query }}“</h2>
+        <p>Probiere einen allgemeineren Begriff, eine andere Kategorie oder durchsuche die Karte.</p>
+        <div class="serp-empty-actions">
+            <a href="{% url 'maps_view' %}?q={{ query|urlencode }}" class="ios-btn ios-btn-blue ios-btn-sm">Unternehmen auf der Karte</a>
+            <a href="{% url 'jdai_home' %}?q={{ query|urlencode }}" class="ios-btn ios-btn-sm">JDAI fragen</a>
+            <a href="{{ reset_url }}" class="ios-btn ios-btn-sm">Filter zurücksetzen</a>
+        </div>
+    </div>
+    {% endif %}
+    {% endif %}
+    {% if not query %}
+    <div class="serp-discover">
+        <div class="serp-hero">
+            <h1>Was möchtest du finden?</h1>
+            <p>JDS durchsucht Webseiten, Unternehmen, Orte, Produkte und News – mit Karte, Öffnungszeiten und Business-Profilen.</p>
+            <div class="serp-hero-stats">
+                <span><strong>{{ stats.web }}</strong>Webseiten</span>
+                <span><strong>{{ stats.businesses }}</strong>Unternehmen</span>
+                <span><strong>{{ stats.places }}</strong>Orte auf der Karte</span>
+                <span><strong>{{ stats.products }}</strong>Produkte</span>
+                <span><strong>{{ stats.reviews }}</strong>Bewertungen</span>
+                <span><strong>{{ stats.cities }}</strong>Städte</span>
+            </div>
+        </div>
+        <div class="serp-discover-grid">
+            <section class="serp-card">
+                <h3>Beliebte Suchen</h3>
+                <div class="serp-chip-wrap">{% for term in popular_terms %}<a href="?q={{ term|urlencode }}" class="ios-tag">{{ term }}</a>{% endfor %}</div>
+            </section>
+            <section class="serp-card">
+                <h3>Top-Unternehmen</h3>
+                {% for b in top_businesses %}
+                <a href="{{ b.url }}" class="serp-mini-biz">
+                    <div class="serp-mini-logo">{{ b.name|slice:":1" }}</div>
+                    <div style="flex:1;min-width:0;">
+                        <div class="serp-mini-name">{{ b.name }}</div>
+                        <div class="serp-mini-meta">{{ b.category }}{% if b.city %} · {{ b.city }}{% endif %}</div>
+                    </div>
+                    {% if b.rating %}<div class="serp-mini-rating"><span class="serp-stars">★</span>{{ b.rating_text }}</div>{% endif %}
+                </a>
+                {% empty %}<p class="serp-muted">Noch keine Business-Profile veröffentlicht.</p>{% endfor %}
+            </section>
+            <section class="serp-card">
+                <h3>Neu auf JDS</h3>
+                {% for b in new_businesses %}
+                <a href="{{ b.url }}" class="serp-mini-biz">
+                    <div class="serp-mini-logo">{{ b.name|slice:":1" }}</div>
+                    <div style="flex:1;min-width:0;">
+                        <div class="serp-mini-name">{{ b.name }}</div>
+                        <div class="serp-mini-meta">{{ b.category }}{% if b.city %} · {{ b.city }}{% endif %}{% if b.today_hours %} · Heute {{ b.today_hours }}{% endif %}</div>
+                    </div>
+                    {% if b.rating_text %}<div class="serp-mini-rating"><span class="serp-stars">★</span>{{ b.rating_text }}</div>{% endif %}
+                </a>
+                {% empty %}<p class="serp-muted">Noch keine neuen Profile.</p>{% endfor %}
+            </section>
+            <section class="serp-card">
+                <h3>Städte</h3>
+                <div class="serp-chip-wrap">{% for c in cities %}<a href="{{ c.url }}" class="ios-tag">{{ c.name }} <span class="serp-cat-count">{{ c.count }}</span></a>{% empty %}<p class="serp-muted">Noch keine Städte erfasst.</p>{% endfor %}</div>
+            </section>
+            {% if recent_searches %}
+            <section class="serp-card">
+                <h3>Zuletzt gesucht</h3>
+                <div class="serp-chip-wrap">{% for term in recent_searches %}<a href="?q={{ term|urlencode }}" class="ios-tag">{{ term }}</a>{% endfor %}</div>
+            </section>
+            {% endif %}
+            <section class="serp-card">
+                <h3>Kategorien</h3>
+                <div class="serp-chip-wrap">{% for c in top_categories %}<a href="{{ c.url }}" class="ios-tag">{{ c.name }} <span class="serp-cat-count">{{ c.count }}</span></a>{% empty %}<p class="serp-muted">Noch keine Kategorien.</p>{% endfor %}</div>
+            </section>
+            <section class="serp-card serp-cta">
+                <h3>Orte &amp; Karten</h3>
+                <p>Finde Unternehmen in deiner Nähe auf der interaktiven Karte – mit Bewertungen, Öffnungszeiten und Route.</p>
+                <a href="{% url 'maps_view' %}" class="ios-btn ios-btn-blue ios-btn-sm">Karte öffnen</a>
+            </section>
+        </div>
+    </div>
+    {% endif %}
+</main>
+
+{% if query %}
+<aside class="serp-aside">
+    {% if map_points %}
+    <section class="serp-card serp-map-card">
+        <div class="serp-card-head"><h3>Karte</h3><a href="{{ maps_url }}">Große Karte</a></div>
+        <div id="serpMap" class="serp-map"></div>
+        <div class="serp-map-foot">{{ map_points|length }} Orte in den Ergebnissen</div>
+    </section>
+    {% endif %}
+
+    {% if knowledge %}
+    <section class="serp-card serp-knowledge">
+        <div class="serp-card-head"><h3>Business-Profil</h3><span class="serp-kind">Unternehmen</span></div>
+        <div class="serp-k-head">
+            <div class="serp-k-logo">{% if knowledge.logo %}<img src="{{ knowledge.logo }}" alt="">{% else %}{{ knowledge.title|slice:":1" }}{% endif %}</div>
+            <div style="min-width:0;">
+                <a href="{{ knowledge.url }}" class="serp-k-title">{{ knowledge.title }}</a>
+                <div class="serp-muted">{{ knowledge.category }}{% if knowledge.city %} · {{ knowledge.city }}{% endif %}</div>
+            </div>
+        </div>
+        <div class="serp-biz-rating">
+            {% if knowledge.rating %}<span class="serp-stars">{% for i in "12345" %}{% if forloop.counter <= knowledge.rating %}★{% else %}☆{% endif %}{% endfor %}</span><span class="serp-rating-text">{{ knowledge.rating_text }} ({{ knowledge.reviews }})</span>{% else %}<span class="serp-muted">Noch keine Bewertungen</span>{% endif %}
+            {% if knowledge.open_now %}<span class="serp-status open">● Jetzt geöffnet</span>{% elif knowledge.open_now == False %}<span class="serp-status closed">● Geschlossen</span>{% endif %}
+        </div>
+        <p class="serp-k-desc">{{ knowledge.description|truncatechars:220|highlight:query }}</p>
+        {% if knowledge.badges %}<div class="serp-badges">{% for badge in knowledge.badges %}<span class="serp-badge{% if badge == 'Top bewertet' %} top{% elif badge == 'Neu' %} new{% endif %}">{{ badge }}</span>{% endfor %}</div>{% endif %}
+        {% if knowledge.review_snippet %}<blockquote class="serp-review">„{{ knowledge.review_snippet }}“{% if knowledge.review_author %}<cite>— {{ knowledge.review_author }}</cite>{% endif %}</blockquote>{% endif %}
+        <div class="serp-k-facts">
+            {% if knowledge.address %}<div class="serp-k-fact"><b>Adresse</b><span>{{ knowledge.address }}</span></div>{% endif %}
+            {% if knowledge.phone %}<div class="serp-k-fact"><b>Telefon</b><span>{{ knowledge.phone }}</span></div>{% endif %}
+            {% if knowledge.email %}<div class="serp-k-fact"><b>E-Mail</b><span>{{ knowledge.email }}</span></div>{% endif %}
+            {% if knowledge.website %}<div class="serp-k-fact"><b>Website</b><a href="{{ knowledge.website }}" target="_blank" rel="noopener">{{ knowledge.website|truncatechars:32 }}</a></div>{% endif %}
+            {% if knowledge.today_hours %}<div class="serp-k-fact"><b>Heute</b><span>{{ knowledge.today_hours }}</span></div>{% endif %}
+            {% if knowledge.service_matches %}<div class="serp-k-fact"><b>Leistung</b><span>{{ knowledge.service_matches|join:", " }}</span></div>{% endif %}
+            {% if knowledge.hours %}<div class="serp-k-fact"><b>Zeiten</b><span>{{ knowledge.hours|linebreaksbr }}</span></div>{% endif %}
+            {% if knowledge.service_area %}<div class="serp-k-fact"><b>Gebiet</b><span>{{ knowledge.service_area }}</span></div>{% endif %}
+        </div>
+        <div class="serp-actions">
+            <a href="{{ knowledge.url }}" class="ios-btn ios-btn-sm ios-btn-blue">Profil</a>
+            {% if knowledge.route_url %}<a href="{{ knowledge.route_url }}" target="_blank" rel="noopener" class="ios-btn ios-btn-sm">Route</a>{% endif %}
+            {% if knowledge.inquiry_url %}<a href="{{ knowledge.inquiry_url }}" target="_blank" rel="noopener" class="ios-btn ios-btn-sm">Anfrage</a>{% endif %}
+        </div>
+    </section>
+    {% elif knowledge_web %}
+    <section class="serp-card serp-knowledge">
+        <div class="serp-card-head"><h3>Wissenspanel</h3><span class="serp-kind">Web</span></div>
+        <a href="{{ knowledge_web.url }}" class="serp-k-title">{{ knowledge_web.title }}</a>
+        <div class="serp-muted">{{ knowledge_web.domain }} · {{ knowledge_web.category }}</div>
+        <p class="serp-k-desc">{{ knowledge_web.description|truncatechars:280 }}</p>
+    </section>
+    {% endif %}
+
+    <section class="serp-card serp-cta">
+        <h3>Dein Unternehmen bei JDS</h3>
+        <p>Erstelle ein Business-Profil mit Öffnungszeiten, Karte, Leistungen und Bewertungen.</p>
+        <a href="{% url 'my_profile' %}" class="ios-btn ios-btn-blue ios-btn-sm">Profil erstellen</a>
+    </section>
+</aside>
+{% endif %}
+</div>
+{% endblock %}
+{% block extra_js %}
+{% if answer %}{{ query|json_script:"serpQuery" }}<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var go = document.getElementById('serpAiGo'), out = document.getElementById('serpAiText'), before = out.innerHTML, run = null;
+    go.onclick = function () {
+        if (run) { run.stop(); return; }
+        var text = '', sources = [];
+        go.textContent = 'Stopp'; out.innerHTML = '<span class="ai-dots"><i></i><i></i><i></i></span>';
+        run = JDS.stream('/jdai/assist/search/', { text: JSON.parse(document.getElementById('serpQuery').textContent) }, {
+            sources: function (s) { sources = s; },
+            t: function (t) { text += t; document.getElementById('serpAiTitle').textContent = 'JDAI-Antwort'; out.innerHTML = JDS.markdown(text, sources); },
+            error: function (m) { out.innerHTML = before + '<p class="ai-error">' + JDS.esc(m) + '</p>'; text = ''; },
+            end: function () { run = null; if (text) go.remove(); else { go.textContent = 'Mit JDAI zusammenfassen'; if (!out.querySelector('.ai-error')) out.innerHTML = before; } }
+        });
+    };
+});
+</script>{% endif %}
+<script>
+(function(){
+    var input=document.getElementById('serpInput');
+    var box=document.getElementById('serpAC');
+    var form=document.getElementById('serpForm');
+    if(!input||!box||!form)return;
+    var items=[],idx=-1,timer=null;
+    function hide(){box.style.display='none';box.innerHTML='';idx=-1;}
+    function renderBox(){
+        if(!items.length){hide();return;}
+        box.innerHTML='';
+        items.forEach(function(item,i){
+            var d=document.createElement('div');
+            d.className='ios-ac-item';
+            if(i===idx)d.style.background='rgba(0,122,255,0.06)';
+            var label=document.createElement('span');
+            label.className='serp-ac-text';
+            label.textContent=item.text||'';
+            d.appendChild(label);
+            var metaText=[item.type,item.meta].filter(Boolean).join(' · ');
+            if(metaText){var meta=document.createElement('span');meta.className='serp-ac-meta';meta.textContent=metaText;d.appendChild(meta);}
+            d.addEventListener('mousedown',function(e){e.preventDefault();go(i);});
+            box.appendChild(d);
+        });
+        box.style.display='block';
+    }
+    function go(i){if(i<0||i>=items.length)return;input.value=items[i].text||items[i];hide();form.submit();}
+    input.addEventListener('input',function(){
+        var q=input.value.trim();
+        clearTimeout(timer);
+        if(q.length<2){hide();return;}
+        timer=setTimeout(function(){
+            fetch('/search/autocomplete/?q='+encodeURIComponent(q))
+                .then(function(r){return r.json();})
+                .then(function(d){items=(d.items&&d.items.length)?d.items:(d.suggestions||[]).map(function(t){return {text:t,type:'',meta:''};});idx=-1;renderBox();})
+                .catch(hide);
+        },180);
+    });
+    input.addEventListener('keydown',function(e){
+        if(!items.length)return;
+        if(e.key==='ArrowDown'){e.preventDefault();idx=Math.min(idx+1,items.length-1);renderBox();}
+        else if(e.key==='ArrowUp'){e.preventDefault();idx=Math.max(idx-1,0);renderBox();}
+        else if(e.key==='Enter'&&idx>=0){e.preventDefault();go(idx);}
+        else if(e.key==='Escape'){hide();}
+    });
+    document.addEventListener('click',function(e){if(!e.target.closest('.serp-search-wrap'))hide();});
+})();
+
+window.nearMe=function(){
+    if(!navigator.geolocation){alert('Standortbestimmung wird nicht unterstützt.');return;}
+    navigator.geolocation.getCurrentPosition(function(pos){
+        var url=new URL(window.location.href);
+        url.searchParams.set('lat',pos.coords.latitude.toFixed(6));
+        url.searchParams.set('lng',pos.coords.longitude.toFixed(6));
+        url.searchParams.set('sort','distance');
+        window.location.href=url.toString();
+    },function(){alert('Standort konnte nicht ermittelt werden.');},{timeout:9000});
+};
+</script>
+{% if map_points %}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+{{ map_points|json_script:"serp-map-points" }}
+{{ map_user|json_script:"serp-map-user" }}
+{{ radius_km|json_script:"serp-map-radius" }}
+<script>
+(function(){
+    var data=JSON.parse(document.getElementById('serp-map-points').textContent||'[]');
+    if(!data.length)return;
+    function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+    var map=L.map('serpMap',{scrollWheelZoom:false});
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap',maxZoom:19}).addTo(map);
+    var group=L.featureGroup().addTo(map);
+    data.forEach(function(p){
+        var color=p.open===false?'#ff3b30':(p.open?'#34c759':'#8e8e93');
+        var marker=L.circleMarker([p.lat,p.lng],{radius:7,color:'#fff',weight:2,fillColor:color,fillOpacity:1}).addTo(group);
+        marker.bindPopup('<strong>'+esc(p.name)+'</strong><br>'+esc(p.address||p.category||'')+'<br><a href="'+esc(p.url)+'">Profil ansehen</a>');
+    });
+    var mapUser=JSON.parse(document.getElementById('serp-map-user').textContent||'null');
+    var mapRadius=Number(JSON.parse(document.getElementById('serp-map-radius').textContent||'0'));
+    if(mapUser&&mapRadius){L.circle([mapUser.lat,mapUser.lng],{radius:mapRadius*1000,color:'#007aff',weight:1,fillColor:'#007aff',fillOpacity:0.06}).addTo(map);}
+    if(data.length===1){map.setView([data[0].lat,data[0].lng],14);}
+    else{map.fitBounds(group.getBounds().pad(0.2),{maxZoom:14});}
+    setTimeout(function(){map.invalidateSize();},150);
+})();
+</script>
+{% endif %}
+{% endblock %}

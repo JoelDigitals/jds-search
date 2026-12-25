@@ -1,36 +1,48 @@
-from django.shortcuts import render, redirect, get_object_or_404
-from django.contrib.auth.decorators import login_required
-from django.http import JsonResponse, HttpResponseRedirect
-from django.db.models import Q, Count, F
-from django.utils import timezone
-from .models import SearchIndex, SearchQuery, AdCampaign, DomainVerification, CrawlQueue, Wallet
-from present.models import BusinessProfile
+import difflib
+import math
 import re
+import time
+from collections import Counter
+from decimal import Decimal
+from urllib.parse import urlencode
+from xml.sax.saxutils import escape as xml_escape
 
+from django.conf import settings
+from django.contrib import messages
+from django.contrib.admin.views.decorators import staff_member_required
+from django.contrib.auth.decorators import login_required
+from django.db.models import Avg, Count, F, Q
+from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.http import require_POST
 
-def generate_search_answer(query, results):
-    if not results or not query:
-        return None
-    q = query.lower().strip()
-    best = results[0]
-    title = (best.title or "").lower()
-    desc = (best.description or "")
-    domain = best.domain or ""
+from core.news_data import NEWS_ARTICLES
+from core.utils import decimal_param, int_param
+from marketplace.models import Product
+from present.models import BusinessProfile, BusinessReview, city_from_address
+from . import engine
+from .models import AdCampaign, DomainVerification, SearchIndex, SearchQuery, Wallet
 
-    if "wikipedia" in domain:
-        return desc[:300] + ("..." if len(desc) > 300 else "")
-    if len(q) < 4:
-        return None
-    if q in title:
-        return f"{best.title}: {desc[:200]}"
-    if any(w in title for w in q.split() if len(w) > 3):
-        return f"Relevantes Ergebnis von {domain}: {best.title} – {desc[:200]}"
-    return f"Top-Ergebnis fur '{query}': {best.title} ({domain})"
+PAGE_SIZE = 10
+TYPE_LABELS = [
+    ("all", "Alle"),
+    ("business", "Unternehmen"),
+    ("place", "Orte"),
+    ("product", "Produkte"),
+    ("web", "Web"),
+    ("news", "News"),
+]
 
 
 def get_client_ip(request):
     x = request.META.get("HTTP_X_FORWARDED_FOR")
     return x.split(",")[0].strip() if x else request.META.get("REMOTE_ADDR", "")
+
+
+def normalize_words(query):
+    return [w for w in re.split(r"[\s,;./\\-]+", query.lower()) if len(w) > 1]
 
 
 def score_result(result, query_lower, query_words):
@@ -66,94 +78,776 @@ def score_result(result, query_lower, query_words):
     return score
 
 
+def text_score(query_lower, words, title, fields):
+    title = (title or "").lower()
+    score = 0
+    exact = query_lower.strip()
+
+    if exact:
+        if title == exact:
+            score += 120
+        elif title.startswith(exact):
+            score += 70
+        elif exact in title:
+            score += 45
+
+    for word in words:
+        if word in title:
+            score += 12
+
+    for value, weight in fields:
+        value = (value or "").lower()
+        if not value:
+            continue
+        if exact and exact in value:
+            score += weight
+        for word in words:
+            if word in value:
+                score += max(1, weight // 3)
+    return score
+
+
+def haversine_km(lat1, lon1, lat2, lon2):
+    radius = 6371.0
+    d_lat = math.radians(lat2 - lat1)
+    d_lon = math.radians(lon2 - lon1)
+    a = (
+        math.sin(d_lat / 2) ** 2
+        + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(d_lon / 2) ** 2
+    )
+    return radius * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def collect_web_hits(query, query_lower, words):
+    rows = SearchIndex.objects.filter(
+        Q(title__icontains=query) | Q(description__icontains=query) | Q(content__icontains=query)
+    ).only(
+        "id", "url", "title", "description", "content", "category", "domain",
+        "is_verified", "page_rank", "indexed_at",
+    )[:400]
+
+    hits = []
+    for row in rows:
+        score = score_result(row, query_lower, words)
+        hit = {
+            "type": "web",
+            "title": row.title,
+            "url": row.url,
+            "description": row.description,
+            "category": row.category or "Web",
+            "domain": row.domain,
+            "verified": row.is_verified,
+            "score": max(score, 1),
+            "rating": 0,
+            "reviews": 0,
+            "date": row.indexed_at.strftime("%d.%m.%Y"),
+            "sort_ts": row.indexed_at.timestamp(),
+            "has_location": False,
+        }
+        hits.append(hit)
+    return hits
+
+
+def collect_business_hits(query, query_lower, words, user_lat=None, user_lng=None):
+    rows = (
+        BusinessProfile.objects.filter(is_published=True)
+        .select_related("user")
+        .annotate(avg_rating=Avg("reviews__rating"), review_total=Count("reviews", distinct=True))
+        .filter(
+            Q(business_name__icontains=query)
+            | Q(description__icontains=query)
+            | Q(slogan__icontains=query)
+            | Q(category__icontains=query)
+            | Q(tags__icontains=query)
+            | Q(address__icontains=query)
+            | Q(service_area__icontains=query)
+            | Q(website__icontains=query)
+        )[:200]
+    )
+
+    hits = []
+    for profile in rows:
+        score = text_score(
+            query_lower,
+            words,
+            profile.business_name,
+            [
+                (profile.slogan, 24),
+                (profile.description, 14),
+                (profile.category, 20),
+                (profile.tags, 16),
+                (profile.address, 12),
+                (profile.service_area, 10),
+                (profile.website, 6),
+            ],
+        )
+        rating = profile.avg_rating or 0
+        reviews = profile.review_total or 0
+        if rating:
+            score += min(rating * 3, 15)
+        if reviews:
+            score += min(reviews, 5)
+
+        is_open = profile.is_open_now()
+        tag_list = [t.strip() for t in re.split(r"[,;]", profile.tags) if t.strip()] if profile.tags else []
+        city = city_from_address(profile.address)
+        website = profile.website or ""
+        hit = {
+            "type": "business",
+            "title": profile.business_name,
+            "url": reverse("present_profile", args=[profile.user.username]),
+            "description": profile.description or profile.slogan,
+            "category": profile.category or "Unternehmen",
+            "domain": website.replace("https://", "").replace("http://", "").strip("/"),
+            "verified": False,
+            "score": max(score, 1),
+            "rating": rating,
+            "rating_text": f"{rating:.1f}".replace(".", ",") if rating else "",
+            "reviews": reviews,
+            "date": profile.updated_at.strftime("%d.%m.%Y"),
+            "sort_ts": profile.updated_at.timestamp(),
+            "has_location": bool(profile.latitude and profile.longitude),
+            "latitude": profile.latitude,
+            "longitude": profile.longitude,
+            "address": profile.address,
+            "city": city,
+            "phone": profile.phone,
+            "email": profile.email,
+            "website": website,
+            "hours": profile.opening_hours,
+            "special_hours": profile.special_hours,
+            "service_area": profile.service_area,
+            "open_now": is_open,
+            "tag_list": tag_list,
+            "logo": profile.logo_url,
+            "inquiry_url": profile.inquiry_url,
+            "distance_km": None,
+            "distance_text": "",
+        }
+        if hit["has_location"]:
+            hit["map_url"] = (
+                f"https://www.openstreetmap.org/?mlat={profile.latitude}"
+                f"&mlon={profile.longitude}#map=16/{profile.latitude}/{profile.longitude}"
+            )
+            hit["route_url"] = (
+                "https://www.google.com/maps/dir/?api=1&destination="
+                f"{profile.latitude},{profile.longitude}"
+            )
+            if user_lat is not None and user_lng is not None:
+                distance = haversine_km(user_lat, user_lng, profile.latitude, profile.longitude)
+                hit["distance_km"] = distance
+                hit["distance_text"] = f"{distance:.1f} km".replace(".", ",")
+        hits.append(hit)
+    return hits
+
+
+def collect_product_hits(query, query_lower, words):
+    rows = (
+        Product.objects.filter(is_active=True)
+        .select_related("category", "seller")
+        .filter(
+            Q(name__icontains=query)
+            | Q(description__icontains=query)
+            | Q(category__name__icontains=query)
+        )[:150]
+    )
+
+    hits = []
+    for product in rows:
+        category = product.category.name if product.category else "Marktplatz"
+        score = text_score(
+            query_lower,
+            words,
+            product.name,
+            [(product.description, 14), (category, 10), (product.seller.username, 5)],
+        )
+        hits.append({
+            "type": "product",
+            "title": product.name,
+            "url": reverse("product_detail", args=[product.pk]),
+            "description": product.description,
+            "category": category,
+            "domain": "Marktplatz",
+            "verified": False,
+            "score": max(score, 1),
+            "rating": 0,
+            "reviews": 0,
+            "date": product.created_at.strftime("%d.%m.%Y"),
+            "sort_ts": product.created_at.timestamp(),
+            "has_location": False,
+            "price_text": f"{product.price:.2f}".replace(".", ","),
+            "seller": product.seller.username,
+            "image": product.image_url,
+        })
+    return hits
+
+
+def collect_news_hits(query, query_lower, words):
+    hits = []
+    now_ts = timezone.now().timestamp()
+    for index, article in enumerate(NEWS_ARTICLES):
+        score = text_score(
+            query_lower,
+            words,
+            article["title"],
+            [(article.get("snippet"), 12), (article.get("source"), 8)],
+        )
+        if score <= 0:
+            continue
+        hits.append({
+            "type": "news",
+            "title": article["title"],
+            "url": article["url"],
+            "description": article["snippet"],
+            "category": "News",
+            "domain": article["source"],
+            "verified": False,
+            "score": score,
+            "rating": 0,
+            "reviews": 0,
+            "date": article["time"],
+            "sort_ts": now_ts - index * 28800,
+            "has_location": False,
+            "source": article["source"],
+        })
+    return hits
+
+
+def matches_type(hit, active_type):
+    if active_type == "all":
+        return True
+    if active_type == "place":
+        return hit["type"] == "business" and hit.get("has_location")
+    return hit["type"] == active_type
+
+
+def build_ai_answer(query, hits, business_hit):
+    if not query or not hits:
+        return None
+
+    web_hit = next((h for h in hits if h["type"] == "web"), None)
+    parts = []
+
+    if business_hit:
+        name = business_hit["title"]
+        category = business_hit["category"]
+        city = business_hit.get("city")
+        sentence = f"{name} ist als {category}"
+        if city:
+            sentence += f" in {city}"
+        sentence += " im JDS-Verzeichnis eingetragen."
+        if business_hit["rating"]:
+            sentence += (
+                f" Die Bewertung liegt bei {business_hit['rating_text']} von 5"
+                f" ({business_hit['reviews']} Bewertungen)."
+            )
+        if business_hit["open_now"] is True:
+            sentence += " Laut hinterlegten Öffnungszeiten ist gerade geöffnet."
+        elif business_hit["open_now"] is False:
+            sentence += " Laut hinterlegten Öffnungszeiten ist derzeit geschlossen."
+        parts.append(sentence)
+        if business_hit["address"]:
+            parts.append(f"Adresse: {business_hit['address']}.")
+        if business_hit["phone"]:
+            parts.append(f"Telefon: {business_hit['phone']}.")
+
+    if web_hit:
+        snippet = (web_hit["description"] or "").strip()[:180]
+        if snippet:
+            parts.append(f"Im Web findest du dazu: {web_hit['title']} – {snippet}")
+        else:
+            parts.append(f"Passende Webseite: {web_hit['title']} ({web_hit['domain']}).")
+    elif not business_hit:
+        top = hits[0]
+        parts.append(f"Das relevanteste Ergebnis zu „{query}“ ist {top['title']}.")
+
+    sources = []
+    for hit in hits[:3]:
+        if hit["url"] and hit["url"] != "#":
+            sources.append({
+                "title": hit["title"],
+                "url": hit["url"],
+                "label": hit.get("domain") or hit["category"],
+            })
+
+    return {"text": " ".join(parts), "sources": sources}
+
+
+def build_related_searches(query, category_counter):
+    related = []
+    seen = {query.lower()}
+
+    def add(term):
+        term = (term or "").strip()
+        if term and term.lower() not in seen:
+            seen.add(term.lower())
+            related.append(term)
+
+    for category, _count in category_counter.most_common(4):
+        add(category)
+        if category.casefold() not in query.casefold():
+            add(f"{category} {query}")
+
+    for suffix in ["Bewertungen", "Öffnungszeiten", "in der Nähe", "Erfahrungen", "Angebote"]:
+        add(f"{query} {suffix}")
+
+    return related[:8]
+
+
+def find_correction(query):
+    candidates = []
+    candidates.extend(SearchIndex.objects.values_list("title", flat=True)[:300])
+    candidates.extend(
+        BusinessProfile.objects.filter(is_published=True).values_list("business_name", flat=True)[:200]
+    )
+    candidates.extend(SearchIndex.objects.values_list("category", flat=True).distinct()[:80])
+
+    matches = difflib.get_close_matches(query, candidates, n=1, cutoff=0.72)
+    if matches and matches[0].strip().lower() != query.strip().lower():
+        return matches[0]
+    return None
+
+
 def search_home(request):
+    started = time.perf_counter()
+
     query = request.GET.get("q", "").strip()
-    page = int(request.GET.get("page", 1))
+    active_type = request.GET.get("type", "all")
+    if active_type not in dict(TYPE_LABELS):
+        active_type = "all"
+    active_cat = request.GET.get("cat", "").strip()
+    sort = request.GET.get("sort", "relevance")
+    if sort not in ("relevance", "newest", "rating", "distance", "reviews"):
+        sort = "relevance"
+    verified = request.GET.get("verified") == "1"
+    open_only = request.GET.get("open") == "1"
+
+    try:
+        min_rating = float(request.GET.get("rating", "0") or 0)
+    except (TypeError, ValueError):
+        min_rating = 0
+    if min_rating not in (0, 3, 4, 4.5):
+        min_rating = 0
+
+    try:
+        radius_km = float(request.GET.get("radius", "0") or 0)
+    except (TypeError, ValueError):
+        radius_km = 0
+    if radius_km not in (0, 5, 10, 25, 50):
+        radius_km = 0
+
+    try:
+        page = int(request.GET.get("page", 1))
+    except (TypeError, ValueError):
+        page = 1
+
+    try:
+        user_lat = float(request.GET.get("lat"))
+        user_lng = float(request.GET.get("lng"))
+    except (TypeError, ValueError):
+        user_lat = None
+        user_lng = None
+    if user_lat is None or user_lng is None:
+        user_lat = None
+        user_lng = None
+        radius_km = 0
+
+    lat_value = f"{user_lat:.6f}" if user_lat is not None else ""
+    lng_value = f"{user_lng:.6f}" if user_lng is not None else ""
+
+    def make_url(**overrides):
+        data = {
+            "q": query,
+            "type": active_type,
+            "cat": active_cat,
+            "sort": sort,
+            "verified": "1" if verified else "",
+            "open": "1" if open_only else "",
+            "rating": f"{min_rating:g}" if min_rating else "",
+            "radius": f"{radius_km:g}" if radius_km else "",
+            "lat": lat_value,
+            "lng": lng_value,
+        }
+        data.update(overrides)
+        clean = {k: v for k, v in data.items() if v not in (None, "", "all", "relevance")}
+        if str(clean.get("page")) in ("1", "0", "None"):
+            clean.pop("page", None)
+        return "?" + urlencode(clean)
+
     results = []
-    ads = []
+    counts = {key: 0 for key, _label in TYPE_LABELS}
     total = 0
-    wiki_panel = None
-    ai_answer = None
-    biz_profiles = []
+    pages_total = 0
+    page_links = []
+    prev_url = next_url = ""
+    tabs = []
+    categories = []
+    related_searches = []
+    answer = None
+    correction = None
+    map_points = []
+    knowledge = None
+    knowledge_web = None
+    business_hit = None
+    category_counter = Counter()
+
+    popular_terms = []
+    top_businesses = []
+    top_categories = []
+    new_businesses = []
+    cities = []
+    recent_searches = []
+    stats = {}
 
     if query:
         query_lower = query.lower()
-        query_words = [w for w in re.split(r"\s+", query_lower) if len(w) > 1]
+        words = normalize_words(query)
 
-        raw_results = SearchIndex.objects.filter(
-            Q(title__icontains=query) | Q(description__icontains=query) | Q(content__icontains=query)
-        )[:500]
+        hits = engine.collect_hits(query, user_lat, user_lng)
 
-        scored = []
-        for r in raw_results:
-            s = score_result(r, query_lower, query_words)
-            r._score = s
-            scored.append(r)
-            if s > 30 and r.page_rank < 100:
-                SearchIndex.objects.filter(pk=r.pk).update(page_rank=F("page_rank") + 0.1)
+        category_counter = Counter(hit["category"] for hit in hits if hit.get("category"))
 
-        scored.sort(key=lambda x: x._score, reverse=True)
-        total = len(scored)
-        offset = (page - 1) * 15
-        results = scored[offset:offset + 15]
+        if active_cat:
+            needle = active_cat.casefold()
+            hits = [h for h in hits if needle in h["category"].casefold()]
+        if verified:
+            hits = [h for h in hits if h["type"] != "web" or h["verified"]]
+        if open_only:
+            hits = [h for h in hits if h["type"] == "business" and h.get("open_now")]
+        if min_rating:
+            hits = [h for h in hits if h["type"] == "business" and (h.get("rating") or 0) >= min_rating]
+        if radius_km and user_lat is not None:
+            hits = [
+                h for h in hits
+                if h["type"] == "business"
+                and h.get("distance_km") is not None
+                and h["distance_km"] <= radius_km
+            ]
 
-        wiki_panel = next((r for r in scored if r.domain and "wikipedia" in r.domain), None) or (scored[0] if scored else None)
+        counts = {
+            "all": len(hits),
+            "business": sum(1 for h in hits if h["type"] == "business"),
+            "place": sum(1 for h in hits if h["type"] == "business" and h.get("has_location")),
+            "product": sum(1 for h in hits if h["type"] == "product"),
+            "web": sum(1 for h in hits if h["type"] == "web"),
+            "news": sum(1 for h in hits if h["type"] == "news"),
+        }
+
+        filtered = [h for h in hits if matches_type(h, active_type)]
+
+        if sort == "newest":
+            filtered.sort(key=lambda h: h.get("sort_ts", 0), reverse=True)
+        elif sort == "rating":
+            filtered.sort(key=lambda h: (h.get("rating", 0), h.get("reviews", 0), h["score"]), reverse=True)
+        elif sort == "reviews":
+            filtered.sort(key=lambda h: (h.get("reviews", 0), h.get("rating", 0), h["score"]), reverse=True)
+        elif sort == "distance" and user_lat is not None:
+            filtered.sort(key=lambda h: h.get("distance_km") if h.get("distance_km") is not None else 1e9)
+        else:
+            filtered.sort(key=lambda h: h["score"], reverse=True)
+
+        total = len(filtered)
+        pages_total = math.ceil(total / PAGE_SIZE) if total else 0
+        if pages_total:
+            page = min(max(page, 1), pages_total)
+        else:
+            page = 1
+        start = (page - 1) * PAGE_SIZE
+        page_results = filtered[start:start + PAGE_SIZE]
+
+        if pages_total > 1:
+            window_start = max(1, page - 2)
+            window_end = min(pages_total, page + 2)
+            numbers = []
+            if window_start > 1:
+                numbers.append(1)
+            if window_start > 2:
+                numbers.append(None)
+            numbers.extend(range(window_start, window_end + 1))
+            if window_end < pages_total - 1:
+                numbers.append(None)
+            if window_end < pages_total:
+                numbers.append(pages_total)
+
+            for number in numbers:
+                if number is None:
+                    page_links.append({"gap": True})
+                else:
+                    page_links.append({
+                        "number": number,
+                        "url": make_url(page=number),
+                        "current": number == page,
+                        "gap": False,
+                    })
+
+        if page > 1:
+            prev_url = make_url(page=page - 1)
+        if page < pages_total:
+            next_url = make_url(page=page + 1)
+
+        ads = list(AdCampaign.objects.filter(is_active=True).order_by("?")[:4])
+        ad_index = 0
+        for index, hit in enumerate(page_results):
+            results.append(("hit", hit))
+            if (index + 1) % 4 == 0 and ad_index < len(ads):
+                results.append(("ad", ads[ad_index]))
+                ad_index += 1
+        for ad in ads[:ad_index]:
+            AdCampaign.objects.filter(pk=ad.pk).update(impressions=F("impressions") + 1)
 
         SearchQuery.objects.create(
             user=request.user if request.user.is_authenticated else None,
-            query=query, ip_address=get_client_ip(request), results_count=total,
+            query=query,
+            ip_address=get_client_ip(request),
+            results_count=total,
         )
 
-        ads = list(AdCampaign.objects.filter(is_active=True).order_by("?")[:5])
-        for ad in ads:
-            AdCampaign.objects.filter(pk=ad.pk).update(impressions=F("impressions") + 1)
+        business_candidates = sorted(
+            [h for h in hits if h["type"] == "business"],
+            key=lambda h: h["score"],
+            reverse=True,
+        )
+        business_hit = business_candidates[0] if business_candidates else None
+        if business_hit and business_hit["score"] < 25:
+            business_hit = None
+        knowledge = business_hit
+        web_candidates = [h for h in hits if h["type"] == "web"]
+        knowledge_web = max(web_candidates, key=lambda h: h["score"]) if web_candidates else None
+        answer = engine.build_ai_answer(query, hits, business_hit, business_candidates)
+        related_searches = engine.build_related_searches(query, category_counter)
 
-        ai_answer = generate_search_answer(query, results)
+        correction = engine.find_correction(query)
 
-        biz_profiles = list(BusinessProfile.objects.filter(
-            Q(business_name__icontains=query) | Q(description__icontains=query) | Q(slogan__icontains=query),
-            is_published=True
-        )[:5])
+        for hit in sorted(
+            [h for h in hits if h["type"] == "business" and h.get("has_location")],
+            key=lambda h: h["score"],
+            reverse=True,
+        )[:25]:
+            map_points.append({
+                "name": hit["title"],
+                "lat": hit["latitude"],
+                "lng": hit["longitude"],
+                "url": hit["url"],
+                "category": hit["category"],
+                "address": hit["address"],
+                "rating": hit["rating"],
+                "rating_text": hit.get("rating_text", ""),
+                "open": hit["open_now"],
+                "open_text": hit.get("open_text", ""),
+                "today_hours": hit.get("today_hours", ""),
+            })
 
-        results_with_ads = []
-        ad_idx = 0
-        for i, r in enumerate(results):
-            results_with_ads.append(("result", r))
-            if (i + 1) % 3 == 0 and ad_idx < len(ads):
-                results_with_ads.append(("ad", ads[ad_idx]))
-                ad_idx += 1
+    tabs = [
+        {
+            "key": key,
+            "label": label,
+            "count": counts.get(key, 0),
+            "url": make_url(type="" if key == "all" else key),
+            "active": active_type == key,
+        }
+        for key, label in TYPE_LABELS
+    ]
+
+    for name, count in category_counter.most_common(10):
+        categories.append({
+            "name": name,
+            "count": count,
+            "active": name == active_cat,
+            "url": make_url(cat="" if name == active_cat else name),
+        })
+    if active_cat and not any(item["name"] == active_cat for item in categories):
+        categories.append({
+            "name": active_cat,
+            "count": 0,
+            "active": True,
+            "url": make_url(cat=""),
+        })
+
+    has_filters = bool(
+        active_cat or verified or open_only or min_rating or radius_km
+        or sort != "relevance" or active_type != "all" or user_lat is not None
+    )
+    reset_url = make_url(
+        type="", cat="", sort="", verified="", open="", rating="", radius="",
+        lat="", lng="", page="",
+    )
+    open_url = make_url(open="" if open_only else "1")
+    verified_url = make_url(verified="" if verified else "1")
+    cat_all_url = make_url(cat="")
+
+    maps_params = {"q": query}
+    if active_cat:
+        maps_params["cat"] = active_cat
+    if min_rating:
+        maps_params["rating"] = f"{min_rating:g}"
+    if radius_km:
+        maps_params["radius"] = f"{radius_km:g}"
+    maps_url = reverse("maps_view") + "?" + urlencode(maps_params)
+
+    if not query:
+        popular_rows = (
+            SearchQuery.objects.exclude(query="")
+            .values("query")
+            .annotate(n=Count("id"))
+            .filter(n__gte=2)
+            .order_by("-n")[:8]
+        )
+        popular_terms = [row["query"] for row in popular_rows]
+        for term in [
+            "Restaurant Berlin", "Handwerker", "Friseur", "Hotel",
+            "Python", "Datenschutz", "Kaffee", "Versicherung",
+        ]:
+            if len(popular_terms) >= 8:
+                break
+            if term.lower() not in {t.lower() for t in popular_terms}:
+                popular_terms.append(term)
+
+        new_rows = (
+            BusinessProfile.objects.filter(is_published=True)
+            .select_related("user")
+            .annotate(avg_rating=Avg("reviews__rating"), review_total=Count("reviews", distinct=True))
+            .order_by("-created_at")[:4]
+        )
+        new_businesses = [
+            {
+                "name": profile.business_name,
+                "url": reverse("present_profile", args=[profile.user.username]),
+                "category": profile.category or "Unternehmen",
+                "city": profile.city,
+                "rating_text": f"{profile.avg_rating:.1f}".replace(".", ",") if profile.avg_rating else "",
+                "today_hours": profile.today_hours(),
+                "open_now": profile.is_open_now(),
+            }
+            for profile in new_rows
+        ]
+
+        city_counter = Counter()
+        for profile in BusinessProfile.objects.filter(is_published=True).only("address"):
+            city = profile.city
+            if city:
+                city_counter[city] += 1
+        cities = [
+            {"name": city, "count": count, "url": "?" + urlencode({"q": city})}
+            for city, count in city_counter.most_common(8)
+        ]
+
+        if request.user.is_authenticated:
+            recent_searches = list(
+                SearchQuery.objects.filter(user=request.user)
+                .values_list("query", flat=True)[:5]
+            )
+
+        top_rows = (
+            BusinessProfile.objects.filter(is_published=True)
+            .select_related("user")
+            .annotate(avg_rating=Avg("reviews__rating"), review_total=Count("reviews", distinct=True))
+            .order_by("-avg_rating", "-updated_at")[:6]
+        )
+        top_businesses = [
+            {
+                "name": profile.business_name,
+                "url": reverse("present_profile", args=[profile.user.username]),
+                "category": profile.category or "Unternehmen",
+                "city": profile.city,
+                "rating": round(profile.avg_rating, 1) if profile.avg_rating else 0,
+                "rating_text": f"{profile.avg_rating:.1f}".replace(".", ",") if profile.avg_rating else "",
+                "reviews": profile.review_total or 0,
+                "open_now": profile.is_open_now(),
+            }
+            for profile in top_rows
+        ]
+
+        category_rows = list(
+            BusinessProfile.objects.filter(is_published=True)
+            .exclude(category="")
+            .values("category")
+            .annotate(n=Count("id"))
+            .order_by("-n")[:8]
+        )
+        if not category_rows:
+            category_rows = list(
+                SearchIndex.objects.exclude(category="")
+                .values("category")
+                .annotate(n=Count("id"))
+                .order_by("-n")[:8]
+            )
+        top_categories = [
+            {
+                "name": row["category"],
+                "count": row["n"],
+                "url": "?" + urlencode({"q": row["category"]}),
+            }
+            for row in category_rows
+        ]
+
+        stats = {
+            "web": SearchIndex.objects.count(),
+            "businesses": BusinessProfile.objects.filter(is_published=True).count(),
+            "places": BusinessProfile.objects.filter(
+                is_published=True, latitude__isnull=False, longitude__isnull=False
+            ).count(),
+            "products": Product.objects.filter(is_active=True).count(),
+            "reviews": BusinessReview.objects.count(),
+            "categories": BusinessProfile.objects.filter(is_published=True)
+            .exclude(category="").values("category").distinct().count(),
+            "cities": len(city_counter),
+        }
+
+    query_time = f"{time.perf_counter() - started:.2f}".replace(".", ",")
 
     return render(request, "search/search.html", {
-        "query": query, "results": results_with_ads if query else [], "ads": ads,
-        "total": total, "page": page, "has_next": total > page * 15,
-        "wiki_panel": wiki_panel, "ai_answer": ai_answer,
-        "biz_profiles": biz_profiles,
+        "query": query,
+        "results": results,
+        "total": total,
+        "counts": counts,
+        "page": page,
+        "pages_total": pages_total,
+        "page_links": page_links,
+        "prev_url": prev_url,
+        "next_url": next_url,
+        "query_time": query_time,
+        "tabs": tabs,
+        "categories": categories,
+        "cat_all_url": cat_all_url,
+        "active_cat": active_cat,
+        "active_type": active_type,
+        "active_type_label": dict(TYPE_LABELS).get(active_type, "Alle"),
+        "sort": sort,
+        "open_only": open_only,
+        "verified": verified,
+        "open_url": open_url,
+        "verified_url": verified_url,
+        "has_filters": has_filters,
+        "reset_url": reset_url,
+        "has_location": user_lat is not None,
+        "min_rating": min_rating,
+        "radius_km": radius_km,
+        "show_business_filters": active_type in ("all", "business", "place"),
+        "map_user": {"lat": user_lat, "lng": user_lng} if user_lat is not None else None,
+        "new_businesses": new_businesses,
+        "cities": cities,
+        "recent_searches": recent_searches,
+        "answer": answer,
+        "correction": correction,
+        "related_searches": related_searches,
+        "map_points": map_points,
+        "knowledge": knowledge,
+        "knowledge_web": knowledge_web,
+        "maps_url": maps_url,
+        "popular_terms": popular_terms,
+        "top_businesses": top_businesses,
+        "top_categories": top_categories,
+        "stats": stats,
     })
 
 
-def ad_click(request, ad_id):
-    ad = get_object_or_404(AdCampaign, pk=ad_id, is_active=True)
-    if ad.remaining_budget() < ad.cost_per_click:
-        ad.is_active = False
-        ad.save()
-        return redirect(ad.target_url)
-    ad.clicks = F("clicks") + 1
-    ad.save(update_fields=["clicks"])
-    ad.refresh_from_db()
-    if ad.remaining_budget() <= 0:
-        ad.is_active = False
-        ad.save(update_fields=["is_active"])
-    return HttpResponseRedirect(ad.target_url)
-
-
 def autocomplete(request):
-    q = request.GET.get("q", "")
-    if len(q) < 2:
-        return JsonResponse({"suggestions": []})
-    suggestions = list(SearchIndex.objects.filter(
-        Q(title__icontains=q) | Q(description__icontains=q)
-    ).values_list("title", flat=True)[:8])
-    return JsonResponse({"suggestions": suggestions})
+    query = request.GET.get("q", "").strip()
+    items = engine.autocomplete_items(query, request.user)
+    return JsonResponse({
+        "suggestions": [item["text"] for item in items],
+        "items": items,
+    })
 
 
 @login_required
@@ -163,6 +857,7 @@ def history_view(request):
 
 
 @login_required
+@require_POST
 def history_delete(request, pk):
     sq = get_object_or_404(SearchQuery, pk=pk, user=request.user)
     sq.delete()
@@ -174,11 +869,21 @@ def history_delete(request, pk):
 def verify_domain(request):
     if request.method == "POST":
         domain = request.POST.get("domain", "").strip().lower()
+        domain = re.sub(r"^https?://", "", domain).split("/")[0]
         method = request.POST.get("method", "dns")
+        if method not in ("dns", "meta", "file"):
+            method = "dns"
+        # The server fetches this address, so only real public host names are allowed.
+        if len(domain) > 253 or not re.fullmatch(r"([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]", domain):
+            messages.error(request, "Bitte gib eine gültige Domain ein, zum Beispiel meine-domain.de.")
+            return redirect("verify_domain")
         if domain:
             dv, created = DomainVerification.objects.get_or_create(
                 domain=domain, defaults={"owner": request.user, "method": method}
             )
+            if dv.owner != request.user:
+                messages.error(request, "Diese Domain ist bereits von einem anderen Konto angemeldet.")
+                return redirect("verify_domain")
             return render(request, "search/verify_detail.html", {"verification": dv})
 
     verifications = DomainVerification.objects.filter(owner=request.user)
@@ -225,9 +930,9 @@ def verify_check(request, pk):
 
 
 # === ADMIN (paginated) ===
-@login_required
+@staff_member_required(login_url="login")
 def admin_index(request):
-    page = int(request.GET.get("page", 1))
+    page = int_param(request.GET.get("page"), 1, 1, 100000)
     cat = request.GET.get("cat", "")
     q = request.GET.get("q", "")
 
@@ -258,7 +963,8 @@ def admin_index(request):
     })
 
 
-@login_required
+@staff_member_required(login_url="login")
+@require_POST
 def delete_index(request, pk):
     get_object_or_404(SearchIndex, pk=pk).delete()
     return redirect("search_admin")
@@ -273,67 +979,165 @@ def ads_home(request):
 
 @login_required
 def ads_create(request):
-    from decimal import Decimal
-    if request.method == "POST":
-        budget = Decimal(request.POST.get("budget", 0))
-        cpc = Decimal(request.POST.get("cost_per_click", "0.10"))
-
-        wallet = Wallet.objects.get_or_create(user=request.user)[0]
-        if wallet.balance < budget:
-            wallet.balance += budget
-            wallet.save()
-
-        wallet.charge(budget)
-        AdCampaign.objects.create(
-            advertiser=request.user,
-            title=request.POST["title"],
-            description=request.POST["description"],
-            target_url=request.POST["target_url"],
-            budget=budget,
-            cost_per_click=cpc,
-        )
-        return redirect("ads_home")
-
     wallet = Wallet.objects.get_or_create(user=request.user)[0]
-    return render(request, "search/ads_form.html", {"wallet": wallet})
+    error = ""
+    if request.method == "POST":
+        budget = decimal_param(request.POST.get("budget"))
+        cpc = decimal_param(request.POST.get("cost_per_click", "0.10"))
+        title = request.POST.get("title", "").strip()[:200]
+        target_url = request.POST.get("target_url", "").strip()
+        if not title:
+            error = "Bitte gib einen Titel ein."
+        elif not target_url.startswith(("https://", "http://")) or len(target_url) > 200:
+            error = "Die Ziel-URL muss mit https:// beginnen und darf höchstens 200 Zeichen haben."
+        elif budget is None or cpc is None or budget < 1 or cpc < Decimal("0.01") or cpc > budget:
+            error = "Bitte prüfe Budget und Kosten pro Klick."
+        elif not wallet.charge(budget):
+            error = "Dein Guthaben reicht nicht aus. Bitte lade zuerst auf."
+        else:
+            AdCampaign.objects.create(
+                advertiser=request.user,
+                title=title,
+                description=request.POST.get("description", "").strip()[:500],
+                target_url=target_url,
+                budget=budget,
+                cost_per_click=cpc,
+            )
+            messages.success(request, f"Die Kampagne „{title}“ läuft.")
+            return redirect("ads_home")
+    return render(request, "search/ads_form.html", {"wallet": wallet, "error": error, "form": request.POST})
 
 
 @login_required
 def wallet_topup(request):
-    from decimal import Decimal
+    """No payment provider is connected yet, so only demo money can be added (DEMO_WALLET)."""
     wallet = Wallet.objects.get_or_create(user=request.user)[0]
-    if wallet.balance > 999999:
-        wallet.balance = 100
-        wallet.save()
-
+    context = {"wallet": wallet, "demo": settings.DEMO_WALLET}
     if request.method == "POST":
-        amount = Decimal(request.POST.get("amount", "0"))
-        if amount >= 10:
+        amount = decimal_param(request.POST.get("amount"))
+        if not settings.DEMO_WALLET:
+            context["error"] = "Zahlungen sind noch nicht eingerichtet."
+        elif amount is None or not 10 <= amount <= 1000:
+            context["error"] = "Bitte wähle einen Betrag zwischen 10 und 1000 EUR."
+        else:
             wallet.balance += amount
             wallet.save()
-            return render(request, "search/wallet_topup.html", {"wallet": wallet, "success": f"{amount} EUR aufgeladen!"})
-        return render(request, "search/wallet_topup.html", {"wallet": wallet, "error": "Mindestbetrag: 10 EUR"})
-    return render(request, "search/wallet_topup.html", {"wallet": wallet})
+            context["success"] = f"{amount} EUR Demo-Guthaben hinzugefügt."
+    return render(request, "search/wallet_topup.html", context)
 
 
-def stripe_checkout(request):
-    from decimal import Decimal
-    from django.http import JsonResponse
-    wallet = Wallet.objects.get_or_create(user=request.user)[0]
-    if request.method == "POST":
-        amount = Decimal(request.POST.get("amount", "10"))
-        wallet.balance += amount
-        wallet.save()
-        return JsonResponse({"success": True, "balance": str(wallet.balance)})
-    return JsonResponse({"balance": str(wallet.balance)})
+def ad_click(request, ad_id):
+    ad = get_object_or_404(AdCampaign, pk=ad_id, is_active=True)
+    if ad.remaining_budget() < ad.cost_per_click:
+        ad.is_active = False
+        ad.save()
+        return redirect(ad.target_url)
+    ad.clicks = F("clicks") + 1
+    ad.save(update_fields=["clicks"])
+    ad.refresh_from_db()
+    if ad.remaining_budget() <= 0:
+        ad.is_active = False
+        ad.save(update_fields=["is_active"])
+    return HttpResponseRedirect(ad.target_url)
 
 
 def maps_view(request):
-    from present.models import BusinessProfile
-    locations = BusinessProfile.objects.filter(is_published=True, latitude__isnull=False).values(
-        "business_name", "latitude", "longitude", "category"
-    )[:50]
-    return render(request, "search/maps.html", {"locations": list(locations)})
+    query = request.GET.get("q", "").strip()
+    category = request.GET.get("cat", "").strip()
+    open_only = request.GET.get("open") == "1"
+
+    try:
+        min_rating = float(request.GET.get("rating", "0") or 0)
+    except (TypeError, ValueError):
+        min_rating = 0
+    if min_rating not in (0, 3, 4, 4.5):
+        min_rating = 0
+
+    try:
+        radius_km = float(request.GET.get("radius", "0") or 0)
+    except (TypeError, ValueError):
+        radius_km = 0
+    if radius_km not in (0, 5, 10, 25, 50):
+        radius_km = 0
+
+    sort = request.GET.get("sort", "recommended")
+    if sort not in ("recommended", "rating", "distance", "name"):
+        sort = "recommended"
+
+    rows = (
+        BusinessProfile.objects.filter(
+            is_published=True,
+            latitude__isnull=False,
+            longitude__isnull=False,
+        )
+        .select_related("user")
+        .prefetch_related("services")
+        .annotate(avg_rating=Avg("reviews__rating"), review_total=Count("reviews", distinct=True))
+        .order_by("business_name")[:500]
+    )
+
+    businesses = []
+    category_counter = Counter()
+    for profile in rows:
+        if profile.category:
+            category_counter[profile.category] += 1
+        rating = profile.avg_rating or 0
+        services = list(profile.services.all())
+        latest = profile.reviews.first()
+        open_now = profile.is_open_now()
+        businesses.append({
+            "id": profile.pk,
+            "name": profile.business_name,
+            "url": reverse("present_profile", args=[profile.user.username]),
+            "category": profile.category or "Unternehmen",
+            "address": profile.address,
+            "city": profile.city,
+            "phone": profile.phone,
+            "website": profile.website,
+            "email": profile.email,
+            "logo": profile.logo_url,
+            "description": profile.description or profile.slogan,
+            "rating": round(rating, 1) if rating else 0,
+            "rating_text": f"{rating:.1f}".replace(".", ",") if rating else "",
+            "reviews": profile.review_total or 0,
+            "open_now": open_now,
+            "open_text": "Jetzt geöffnet" if open_now else ("Geschlossen" if open_now is False else ""),
+            "hours": profile.opening_hours,
+            "today_hours": profile.today_hours(),
+            "service_count": len(services),
+            "review_snippet": (latest.comment or "").strip()[:150] if latest else "",
+            "tags": [t.strip() for t in re.split(r"[,;]", profile.tags) if t.strip()] if profile.tags else [],
+            "lat": profile.latitude,
+            "lng": profile.longitude,
+            "route_url": (
+                "https://www.google.com/maps/dir/?api=1&destination="
+                f"{profile.latitude},{profile.longitude}"
+            ),
+            "map_url": (
+                f"https://www.openstreetmap.org/?mlat={profile.latitude}"
+                f"&mlon={profile.longitude}#map=16/{profile.latitude}/{profile.longitude}"
+            ),
+        })
+
+    categories = [
+        {"name": name, "count": count}
+        for name, count in category_counter.most_common(20)
+    ]
+
+    return render(request, "search/maps.html", {
+        "businesses": businesses,
+        "categories": categories,
+        "initial_q": query,
+        "initial_open": open_only,
+        "initial": {
+            "q": query,
+            "cat": category,
+            "open": open_only,
+            "rating": min_rating,
+            "radius": radius_km,
+            "sort": sort,
+        },
+    })
 
 
 def privacy_view(request):
@@ -344,17 +1148,59 @@ def dns_guide(request):
     return render(request, "search/dns_guide.html")
 
 
+def robots_view(request):
+    sitemap_url = request.build_absolute_uri(reverse("sitemap"))
+    content = "\n".join([
+        "User-agent: *",
+        "Allow: /",
+        "Disallow: /admin/",
+        "Disallow: /search/admin/",
+        "Disallow: /api/",
+        "",
+        f"Sitemap: {sitemap_url}",
+        "",
+    ])
+    return HttpResponse(content, content_type="text/plain; charset=utf-8")
+
+
 def sitemap_view(request):
-    from django.http import HttpResponse
-    from django.urls import reverse
-    pages = SearchIndex.objects.order_by("-indexed_at")[:1000]
+    host = request.build_absolute_uri("/").rstrip("/")
+    entries = []
+
+    def add(location, lastmod=None):
+        if location:
+            entries.append((location, lastmod))
+
+    for name in [
+        "landing", "search_home", "maps_view", "present_home",
+        "news", "privacy", "marketplace_home",
+    ]:
+        try:
+            add(host + reverse(name))
+        except Exception:
+            continue
+
+    profiles = (
+        BusinessProfile.objects.filter(is_published=True)
+        .select_related("user")
+        .order_by("business_name")[:5000]
+    )
+    for profile in profiles:
+        add(
+            host + reverse("present_profile", args=[profile.user.username]),
+            profile.updated_at.strftime("%Y-%m-%d"),
+        )
+
+    pages = SearchIndex.objects.filter(url__startswith=host).order_by("-indexed_at")[:1000]
+    for page in pages:
+        add(page.url, page.indexed_at.strftime("%Y-%m-%d"))
+
     xml = '<?xml version="1.0" encoding="UTF-8"?>\n'
     xml += '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-    host = request.build_absolute_uri("/").rstrip("/")
-    for p in pages:
-        xml += f'  <url><loc>{p.url}</loc><lastmod>{p.indexed_at.strftime("%Y-%m-%d")}</lastmod></url>\n'
-    xml += f'  <url><loc>{host}</loc></url>\n'
-    for name in ["search_home", "mail_home", "planner_home", "marketplace_home"]:
-        xml += f'  <url><loc>{host}{reverse(name)}</loc></url>\n'
-    xml += '</urlset>'
+    for location, lastmod in entries:
+        xml += f"  <url><loc>{xml_escape(location)}</loc>"
+        if lastmod:
+            xml += f"<lastmod>{xml_escape(lastmod)}</lastmod>"
+        xml += "</url>\n"
+    xml += "</urlset>"
     return HttpResponse(xml, content_type="application/xml")

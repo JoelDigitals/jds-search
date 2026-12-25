@@ -2,6 +2,9 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.db.models import Q
 from django.contrib import messages
+from django.http import Http404
+from django.views.decorators.http import require_POST
+from core.utils import MAX_ID, decimal_param, int_param
 from .models import Category, Product, Cart, CartItem
 
 
@@ -38,6 +41,8 @@ def marketplace_home(request):
 
 def product_detail(request, pk):
     product = get_object_or_404(Product, pk=pk)
+    if not product.is_active and product.seller != request.user:
+        raise Http404
     cart_count = 0
     if request.user.is_authenticated:
         cart, _ = Cart.objects.get_or_create(user=request.user)
@@ -53,17 +58,30 @@ def product_detail(request, pk):
 def product_create(request):
     categories = Category.objects.all()
     if request.method == "POST":
-        category = None
-        if request.POST.get("category"):
-            category = get_object_or_404(Category, id=request.POST["category"])
+        price = decimal_param(request.POST.get("price"))
+        name = request.POST.get("name", "").strip()[:500]
+        image_url = request.POST.get("image_url", "").strip()
+        error = ""
+        if not name:
+            error = "Bitte gib einen Produktnamen ein."
+        elif price is None or not 0 <= price < 100000000:
+            error = "Bitte gib einen gültigen Preis ein."
+        elif image_url and (not image_url.startswith("https://") or len(image_url) > 200):
+            error = "Die Bild-Adresse muss mit https:// beginnen und darf höchstens 200 Zeichen haben."
+        if error:
+            return render(request, "marketplace/product_form.html", {
+                "categories": categories, "error": error, "form": request.POST,
+            })
+        category = Category.objects.filter(id=int_param(request.POST.get("category"), 0, 1, MAX_ID)).first()
         Product.objects.create(
             seller=request.user,
             category=category,
-            name=request.POST.get("name"),
+            name=name,
             description=request.POST.get("description", ""),
-            price=request.POST.get("price"),
-            image_url=request.POST.get("image_url", ""),
+            price=price,
+            image_url=image_url,
         )
+        messages.success(request, f"„{name}“ ist jetzt im Marktplatz.")
         return redirect("marketplace_home")
     return render(request, "marketplace/product_form.html", {"categories": categories})
 
@@ -75,6 +93,17 @@ def cart_view(request):
 
 
 @login_required
+@require_POST
+def product_remove(request, pk):
+    product = get_object_or_404(Product, pk=pk, seller=request.user)
+    product.is_active = False
+    product.save(update_fields=["is_active"])
+    messages.success(request, f"„{product.name}“ ist nicht mehr im Marktplatz.")
+    return redirect("marketplace_home")
+
+
+@login_required
+@require_POST
 def cart_add(request, product_id):
     product = get_object_or_404(Product, pk=product_id, is_active=True)
     cart, _ = Cart.objects.get_or_create(user=request.user)
@@ -82,7 +111,7 @@ def cart_add(request, product_id):
     if not created:
         item.quantity += 1
         item.save()
-    messages.success(request, f'"{product.name}" zum Warenkorb hinzugefügt.')
+    messages.success(request, f'„{product.name}“ zum Warenkorb hinzugefügt.')
     return redirect("cart_view")
 
 
@@ -90,7 +119,7 @@ def cart_add(request, product_id):
 def cart_update(request, item_id):
     item = get_object_or_404(CartItem, pk=item_id, cart__user=request.user)
     if request.method == "POST":
-        qty = int(request.POST.get("quantity", 1))
+        qty = int_param(request.POST.get("quantity"), 1, 0, 99)
         if qty > 0:
             item.quantity = qty
             item.save()
@@ -100,6 +129,7 @@ def cart_update(request, item_id):
 
 
 @login_required
+@require_POST
 def cart_remove(request, item_id):
     item = get_object_or_404(CartItem, pk=item_id, cart__user=request.user)
     item.delete()

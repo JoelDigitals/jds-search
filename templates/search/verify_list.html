@@ -1,34 +1,8 @@
-{% extends "base.html" %}{% block title %}Domain-Verifikation – JDS{% endblock %}
-{% block content %}
-<div class="section" style="max-width:700px;">
-    <h2>Domain verifizieren</h2>
-    <p style="color:var(--fg2);margin-bottom:20px;">Bestätige, dass dir die Domain gehört, bevor sie indexiert wird.</p>
-
-    <div class="card" style="margin-bottom:20px;">
-        <div class="card-h">Schritt 1: Domain anmelden</div>
-        <form method="POST">{% csrf_token %}
-            <div class="fgroup"><label>Domain (z.B. meinefirma.de)</label><input type="text" name="domain" class="input" placeholder="meine-domain.de" required></div>
-            <div class="fgroup"><label>Verifikationsmethode</label>
-                <select name="method" class="input">
-                    <option value="dns">DNS TXT Record (empfohlen)</option>
-                    <option value="meta">Meta-Tag</option>
-                    <option value="file">HTML-Datei</option>
-                </select>
-            </div>
-            <button type="submit" class="btn btn-p">Domain anmelden</button>
-        </form>
-    </div>
-
-    {% if verifications %}
-    <div class="card-h" style="margin-top:24px;">Deine Domains</div>
-    {% for v in verifications %}
-    <div class="card" style="margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;">
-        <div>
-            <strong>{{ v.domain }}</strong>
-            <span style="font-size:12px;margin-left:8px;color:{% if v.status == 'verified' %}var(--green){% else %}var(--orange){% endif %};">{% if v.status == 'verified' %}✓ Verifiziert{% else %}⏳ Ausstehend{% endif %}</span>
-        </div>
-        <a href="{% url 'verify_check' v.pk %}" class="btn btn-p btn-sm">Prüfen</a>
-    </div>
-    {% endfor %}{% endif %}
-</div>
-{% endblock %}
+{% extends "base.html" %}{% block title %}Domain bestätigen – JDS{% endblock %}{% block content %}
+<div class="ios-form-page"><h2>Domain bestätigen</h2><p class="lead">Zeig, dass dir eine Domain gehört. Bestätigte Seiten bekommen in der Suche ein Häkchen.</p>
+    <div class="ios-card"><form method="POST">{% csrf_token %}
+        <div class="ios-input-group"><label for="d">Domain</label><input id="d" type="text" name="domain" class="ios-input" placeholder="meine-domain.de" required></div>
+        <div class="ios-input-group"><label for="m">Methode</label><select id="m" name="method" class="ios-select"><option value="dns">DNS-TXT-Eintrag (empfohlen)</option><option value="meta">Meta-Tag</option><option value="file">HTML-Datei</option></select></div>
+        <button class="ios-btn ios-btn-blue">Weiter</button></form></div>
+    {% if verifications %}<h2 class="sub-h">Deine Domains</h2>{% for v in verifications %}<div class="ios-card list-row"><div><strong>{{ v.domain }}</strong><small class="{% if v.status == 'verified' %}ok{% else %}wait{% endif %}">{% if v.status == 'verified' %}Bestätigt{% else %}Ausstehend{% endif %}</small></div><a href="{% url 'verify_check' v.pk %}" class="ios-btn ios-btn-sm">Prüfen</a></div>{% endfor %}{% endif %}
+</div>{% endblock %}

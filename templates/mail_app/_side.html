@@ -1,0 +1,5 @@
+<div class="ios-mail-side">
+    <a href="{% url 'mail_compose' %}" class="ios-mail-compose"><svg class="ic"><use href="#i-plus"/></svg>Verfassen</a>
+    <nav>{% for fkey,fname in folders %}<a href="{% url 'mail_folder' fkey %}" class="ios-mail-folder{% if current_folder == fkey %} active{% endif %}">{{ fname }}{% if fkey == 'inbox' and unread_count > 0 %}<span class="ios-mail-folder-count">{{ unread_count }}</span>{% endif %}</a>{% endfor %}</nav>
+    <div class="mail-me">{{ address }}</div>
+</div>

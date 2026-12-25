@@ -1,6 +1,5 @@
 from django.core.management.base import BaseCommand
-from django.contrib.auth.models import User
-from mail_app.models import Email
+from mail_app.delivery import receive
 from email.utils import parseaddr
 import email as emaillib
 from email.policy import default
@@ -13,7 +12,7 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--host", default="imap.gmail.com")
-        parser.add_argument("--user", required=True, help="Gmail-Adresse fur Catch-All")
+        parser.add_argument("--user", required=True, help="Gmail-Adresse für Catch-All")
         parser.add_argument("--password", required=True, help="Gmail App-Passwort (16 Zeichen)")
         parser.add_argument("--interval", type=int, default=30)
 
@@ -44,9 +43,7 @@ class Command(BaseCommand):
                     for addr in (msg.get_all("To", []) + msg.get_all("Cc", [])):
                         _, rcpt = parseaddr(addr)
                         if rcpt and rcpt.endswith("@jds-search.de"):
-                            user = User.objects.filter(username__iexact=rcpt.split("@")[0]).first()
-                            if user:
-                                Email.objects.create(user=user, sender=sender, recipient=rcpt, subject=subject, body=body, folder="inbox")
+                            if receive(sender, rcpt, subject, body):
                                 count += 1
 
                 m.logout()

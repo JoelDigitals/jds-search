@@ -1,9 +1,12 @@
+import json
+
 from django.shortcuts import render, redirect
 from django.contrib.auth.decorators import login_required
 from django.db.models import Q, Count
 from django.utils import timezone
 from datetime import timedelta
 from search.models import SearchIndex, SearchQuery
+from core.utils import int_param
 from .decorators import api_auth, json_response
 
 
@@ -23,8 +26,8 @@ def api_docs(request):
 @api_auth(require_key=False)
 def search_api(request):
     query = request.GET.get("q", "")
-    page = int(request.GET.get("page", 1))
-    limit = min(int(request.GET.get("limit", 10)), 50)
+    page = int_param(request.GET.get("page"), 1, 1, 10000)
+    limit = min(int_param(request.GET.get("limit"), 10, 1), 50)
     offset = (page - 1) * limit
 
     results = []
@@ -58,9 +61,7 @@ def search_stats_api(request):
         "categories": list(
             SearchIndex.objects.values("category").annotate(count=Count("id")).order_by("-count")[:20]
         ),
-        "recent_searches": list(
-            SearchQuery.objects.order_by("-searched_at")[:10].values("query", "results_count", "searched_at")
-        ),
+        "searches_total": SearchQuery.objects.count(),
     }
     return json_response(stats)
 
@@ -87,17 +88,21 @@ def mail_send_api(request):
     except json.JSONDecodeError:
         data = request.POST
 
-    from mail_app.models import Email
+    from django.core.exceptions import ValidationError
+    from django.core.validators import validate_email
+    from mail_app import delivery
 
-    Email.objects.create(
-        user=request.api_key.user,
-        sender=f"{request.api_key.user.username}@jds-mail.de",
-        recipient=data.get("to", ""),
-        subject=data.get("subject", "Kein Betreff"),
-        body=data.get("body", ""),
-        folder="sent",
+    recipient = str(data.get("to", "")).strip()
+    try:
+        validate_email(recipient)
+    except ValidationError:
+        return json_response({"error": "Ungültiger Empfänger (Feld 'to')"}, 400)
+
+    _mail, problem = delivery.send(
+        request.api_key.user, recipient, str(data.get("subject", "")), str(data.get("body", ""))
     )
-
+    if problem:
+        return json_response({"error": problem}, 502)
     return json_response({"status": "sent"})
 
 
@@ -127,10 +132,11 @@ def marketplace_api(request):
 
 @api_auth(require_key=True)
 def user_profile_api(request):
+    from mail_app.delivery import address_for
     user = request.api_key.user
     return json_response({
         "username": user.username,
-        "email": f"{user.username}@jds-mail.de",
+        "email": address_for(user),
         "date_joined": user.date_joined.isoformat(),
         "api_keys": list(user.api_keys.filter(is_active=True).values("name", "prefix", "request_count", "last_used")),
     })
