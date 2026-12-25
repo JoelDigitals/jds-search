@@ -203,6 +203,9 @@ else:
     SESSION_COOKIE_NAME = "jds_sessionid"
     CSRF_COOKIE_NAME = "jds_csrftoken"
 
+# OpenStreetMap blocks map tiles without a referrer. Other sites only see the domain, not the page.
+SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
+
 CSRF_TRUSTED_ORIGINS = [
     "https://*.jds-search.de", "https://jds-search.de",
     "http://*.lvh.me", "http://lvh.me",

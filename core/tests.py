@@ -69,6 +69,13 @@ class PageTests(JDSTestCase):
         self.assertRedirects(response, "http://lvh.me/notes/?q=a", fetch_redirect_response=False)
 
 
+class MapTests(JDSTestCase):
+    def test_map_tiles_get_a_referrer(self):
+        """OpenStreetMap answers requests without one with "Access blocked"."""
+        response = self.client.get("/search/maps/")
+        self.assertEqual(response["Referrer-Policy"], "strict-origin-when-cross-origin")
+
+
 class AccountTests(JDSTestCase):
     def register(self, **data):
         self.client.logout()
