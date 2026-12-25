@@ -1,6 +1,10 @@
+import json
+import re
 from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import Mock, patch
 
+import requests
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.test import TestCase, override_settings
@@ -79,6 +83,18 @@ class AccountTests(JDSTestCase):
     def test_register_cannot_take_over_an_address(self):
         self.assertContains(self.register(email_local="tom"), "bereits vergeben")
         self.assertFalse(User.objects.filter(username="lena").exists())
+
+    def test_login_names(self):
+        self.mia.email = "mia@web.example"
+        self.mia.save()
+        for name in ("mia", "Mia", " MIA ", "Mia@Web.example", "mia@jds-search.de"):
+            with self.subTest(name):
+                self.client.logout()
+                self.client.post("/login/", {"username": name, "password": "geheim123"})
+                self.assertEqual(self.client.session.get("_auth_user_id"), str(self.mia.pk))
+        self.client.logout()
+        self.client.post("/login/", {"username": "Mia", "password": "falsch"})
+        self.assertNotIn("_auth_user_id", self.client.session)
 
     def test_login_only_redirects_to_this_site(self):
         data = {"username": "mia", "password": "geheim123"}
@@ -255,6 +271,61 @@ class SearchTests(JDSTestCase):
         self.assertEqual(DomainVerification.objects.get().domain, "beispiel.de")
 
 
+class WebSearchTests(JDSTestCase):
+    def test_second_provider_takes_over(self):
+        answer = Mock(json=lambda: {"results": [
+            {"title": "Treffer <b>1</b>", "url": "https://web.example/a", "content": "Text"},
+            {"title": "Böse", "url": "javascript:alert(1)", "content": ""},
+        ]})
+        with override_settings(BRAVE_SEARCH_API_KEY="b", TAVILY_API_KEY="t"), patch(
+            "search.web_search.requests.get", side_effect=requests.ConnectionError
+        ), patch("search.web_search.requests.post", return_value=answer) as post:
+            for _ in range(2):
+                response = self.client.get("/search/?q=xyzzy")
+                self.assertContains(response, "https://web.example/a")
+                self.assertNotContains(response, "javascript:alert")
+        self.assertEqual(post.call_count, 1)
+
+
+class GoogleTests(JDSTestCase):
+    def schema(self, url):
+        page = self.client.get(url).content.decode()
+        found = re.search(r'<script type="application/ld\+json">(.*?)</script>', page, re.S)
+        return json.loads(found.group(1)) if found else None
+
+    @override_settings(DEBUG=False, ALLOWED_HOSTS=["*"])
+    def test_public_and_private_pages(self):
+        self.assertContains(self.client.get("/news/"), '<link rel="canonical" href="https://jds-search.de/news/">')
+        for url in ("/search/?q=test", "/mail/", "/login/", "/notes/"):
+            with self.subTest(url):
+                self.assertContains(self.client.get(url), '<meta name="robots" content="noindex">')
+        self.assertContains(self.client.get("/robots.txt"), "Sitemap: https://jds-search.de/sitemap.xml")
+
+    def test_business_data(self):
+        BusinessProfile.objects.create(user=self.tom, business_name="Tom </script><b>", is_published=True)
+        BusinessReview.objects.create(profile=BusinessProfile.objects.get(), author=self.mia, rating=4)
+        data = self.schema("/present/tom/")
+        self.assertEqual((data["name"], data["aggregateRating"]["ratingValue"]), ("Tom </script><b>", 4.0))
+        self.assertContains(self.client.get("/sitemap.xml"), "/present/tom/")
+
+    def test_demo_data_stays_out(self):
+        demo = User.objects.create_user("demo_laden")
+        BusinessProfile.objects.create(user=demo, business_name="Demo", is_published=True)
+        product = Product.objects.create(seller=demo, name="Demo", price=1)
+        sitemap = self.client.get("/sitemap.xml").content.decode()
+        for url in ("/present/demo_laden/", f"/marketplace/product/{product.pk}/"):
+            with self.subTest(url):
+                self.assertNotIn(url, sitemap)
+                self.assertContains(self.client.get(url), "noindex")
+                self.assertIsNone(self.schema(url))
+
+    def test_google_results_only_with_id(self):
+        self.assertNotContains(self.client.get("/search/?q=xyzzy"), "Google-Ergebnisse")
+        with override_settings(GOOGLE_CSE_ID="abc:1", GOOGLE_SITE_VERIFICATION="code1"):
+            self.assertContains(self.client.get("/search/?q=xyzzy"), 'data-cx="abc:1"')
+            self.assertContains(self.client.get("/"), 'content="code1"')
+
+
 class ApiTests(JDSTestCase):
     def test_key_access(self):
         self.assertEqual(self.client.get("/api/v1/mail/inbox/").status_code, 401)
@@ -269,3 +340,27 @@ class ApiTests(JDSTestCase):
         self.assertTrue(Email.objects.filter(user=self.tom).exists())
         self.client.post("/developer/", {"action": "revoke_key", "key_id": APIKey.objects.get().pk})
         self.assertEqual(self.client.get("/api/v1/mail/inbox/", headers=auth).status_code, 403)
+
+
+class ResultListTests(JDSTestCase):
+    def test_snippets_are_plain_text(self):
+        from search.web_search import _clean_snippet, _date, _readable
+
+        text = "# Titel ## Was ist [das](https://a.de/b)? **Fett**\\. <b>C#</b> kostet 5 - 10 €.[1](#n) A \\[2\\] [...] Ende"
+        self.assertEqual(_clean_snippet(text), "Titel Was ist das? Fett. C# kostet 5 - 10 €. A Ende")
+        self.assertEqual(_date("2026-06-15T00:00:00Z"), "15.06.2026")
+        self.assertEqual(_date(None), "")
+        page = {"title": "Pythonとは", "description": "プログラミング言語の中でも近年特に注目を集めている"}
+        self.assertFalse(_readable(page, "python"))
+        self.assertTrue(_readable(page, "プログラミング"))
+
+    def test_overview_is_grouped(self):
+        BusinessProfile.objects.create(
+            user=self.tom, business_name="Bistro Tom", category="Restaurant", is_published=True)
+        SearchIndex.objects.create(
+            title="Restaurant", url="https://www.beispiel.de/essen/gute-restaurants", description="Restaurant finden")
+        page = self.client.get("/search/?q=restaurant")
+        self.assertEqual(page.context["sections"][0]["type"], "business")
+        self.assertContains(page, "essen › gute restaurants")
+        self.assertContains(self.client.get("/search/?q=restaurant&type=web"), "beispiel.de")
+        self.assertEqual(self.client.get("/search/?q=restaurant&sort=newest").context["sections"], [])

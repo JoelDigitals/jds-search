@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% block title %}Marktplatz – JDS{% endblock %}{% block content %}
+{% extends "base.html" %}{% block title %}Marktplatz: Produkte kaufen und verkaufen – JDS{% endblock %}{% block description %}Auf dem JDS Marktplatz findest du Produkte anderer Nutzer und bietest eigene Artikel an.{% endblock %}{% block content %}
 <div class="ios-section">
     <div class="page-head"><div><h1>Marktplatz</h1><p>{{ products|length }} Angebot{{ products|length|pluralize:"e" }}</p></div>
         <div class="page-actions">{% if user.is_authenticated %}<a href="{% url 'cart_view' %}" class="ios-btn"><svg class="ic"><use href="#i-cart"/></svg>Warenkorb{% if cart_count %} ({{ cart_count }}){% endif %}</a>{% endif %}<a href="{% url 'product_create' %}" class="ios-btn ios-btn-blue"><svg class="ic"><use href="#i-plus"/></svg>Verkaufen</a></div></div>

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ profile.business_name }} – JDS Present{% endblock %}
+{% block description %}{% if profile.slogan or profile.description %}{{ profile.business_name }}{% if profile.city %} in {{ profile.city }}{% endif %}: {% firstof profile.slogan profile.description %}{% else %}{{ profile.business_name }}: Öffnungszeiten, Kontakt und Bewertungen auf JDS.{% endif %}{% endblock %}
 {% block extra_head %}
 {% if map_lat %}<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>{% endif %}
 {% endblock %}

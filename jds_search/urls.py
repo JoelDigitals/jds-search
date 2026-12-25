@@ -1,11 +1,15 @@
 from django.contrib import admin
 from django.urls import path, include
+from django.views.generic import RedirectView
 
 from search import views as search_views
 
 urlpatterns = [
+    # One login for everything, so the admin cannot be used to skip the confirmation in the app.
+    path("admin/login/", RedirectView.as_view(pattern_name="login", query_string=True)),
     path("admin/", admin.site.urls),
     path("robots.txt", search_views.robots_view, name="root_robots"),
+    path("llms.txt", search_views.llms_view, name="llms"),
     path("sitemap.xml", search_views.sitemap_view, name="root_sitemap"),
     path("", include("core.urls")),
     path("search/", include("search.urls")),

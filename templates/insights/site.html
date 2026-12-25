@@ -1,0 +1,55 @@
+{% extends "base.html" %}{% load static %}{% block title %}{{ site.domain }} – Insights{% endblock %}{% block content %}
+<div class="ios-section in" id="insights" data-live="{% url 'insights_live' site.key %}">
+    <div class="page-head">
+        <div><h1>{{ site.domain }}</h1><p><a href="{% url 'insights_home' %}">Alle Domains</a></p></div>
+        <div class="in-live" aria-live="polite"><i{% if live.now %} class="on"{% endif %}></i><strong data-live-now>{{ live.now }}</strong> gerade online</div>
+    </div>
+    <nav class="in-nav" aria-label="Bereich"><a href="{% url 'insights_site' site.key %}" class="on" aria-current="page">Besuche</a><a href="{% url 'insights_check' site.key %}">SEO, GEO und AEO</a></nav>
+
+    {% if not live.any %}
+    <section class="ios-card in-setup">
+        <h2>Noch keine Besuche</h2>
+        <p>Füge diese Zeile auf jeder Seite von {{ site.domain }} vor <code>&lt;/head&gt;</code> ein. Danach erscheinen die Besuche hier sofort.</p>
+        {% include "insights/_snippet.html" %}
+    </section>
+    {% endif %}
+
+    <div class="in-bar">
+        <nav class="in-seg" aria-label="Zeitraum">{% for p in periods %}<a href="{{ p.url }}"{% if p.active %} class="on" aria-current="true"{% endif %}>{{ p.label }}</a>{% endfor %}</nav>
+        <details class="in-custom"{% if period.key == "custom" %} open{% endif %}><summary>Eigener Zeitraum</summary>
+            <form method="GET"><input type="hidden" name="period" value="custom">{% for key, value in filter_params.items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+            <input type="date" name="from" value="{{ period.first|date:'Y-m-d' }}" class="ios-input" aria-label="Von" required><input type="date" name="to" value="{{ period.last|date:'Y-m-d' }}" class="ios-input" aria-label="Bis" required><button class="ios-btn">Anzeigen</button></form>
+        </details>
+        <a href="{% url 'insights_export' site.key %}?{{ query }}" class="in-csv">Als CSV laden</a>
+    </div>
+    {% if filters %}<div class="in-filters">{% for f in filters %}<a href="{{ f.url }}" title="Filter entfernen">{{ f.label }}: <b data-code="{{ f.key }}">{{ f.value }}</b><svg class="ic"><use href="#i-x"/></svg></a>{% endfor %}</div>{% endif %}
+
+    <section class="ios-card in-main">
+        <div class="in-tiles">
+            {% for t in tiles %}<button type="button" data-metric="{{ t.key }}" aria-pressed="{% if forloop.first %}true{% else %}false{% endif %}"><span>{{ t.label }}</span><strong>{{ t.value }}</strong>{% include "insights/_delta.html" %}</button>{% endfor %}
+            {% for t in facts %}<div><span>{{ t.label }}</span><strong>{{ t.value }}</strong>{% include "insights/_delta.html" %}</div>{% endfor %}
+        </div>
+        <div class="in-legend"><span><i></i>Dieser Zeitraum</span><span><i class="old"></i>Zeitraum davor</span></div>
+        <div class="in-chart" id="chart"></div>
+        <details class="in-table"><summary>Als Tabelle</summary><div><table id="table"></table></div></details>
+    </section>
+
+    <div class="in-grid">
+        {% for card in panels %}<section class="ios-card in-panel">
+            <header><h2>{{ card.title }}</h2><span>{{ card.unit }}</span></header>
+            {% if card.tabs|length > 1 %}<div class="in-tabs">{% for tab in card.tabs %}<button type="button" aria-pressed="{% if forloop.first %}true{% else %}false{% endif %}">{{ tab.label }}</button>{% endfor %}</div>{% endif %}
+            {% for tab in card.tabs %}<div class="in-rows"{% if not forloop.first %} hidden{% endif %}>
+                {% for row in tab.rows %}{% if row.url %}<a href="{{ row.url }}" title="Nach „{{ row.value }}“ filtern">{% else %}<div>{% endif %}<em style="width:{{ row.share }}%"></em><span data-code="{{ tab.key }}">{{ row.value }}</span><b>{{ row.n }}</b>{% if row.url %}</a>{% else %}</div>{% endif %}{% empty %}<p>Noch keine Daten in diesem Zeitraum.</p>{% endfor %}
+            </div>{% endfor %}
+        </section>{% endfor %}
+    </div>
+
+    <details class="in-more"><summary>Einbau und Einstellungen</summary>
+        {% if live.any %}<p>Diese Zeile gehört auf jede Seite vor <code>&lt;/head&gt;</code>:</p>{% include "insights/_snippet.html" %}{% endif %}
+        <p>Eigene Ereignisse zählst du so: <code>jdsInsights('Newsletter bestellt')</code>. Klicks auf Telefonnummern, E-Mail-Adressen und fremde Websites zählen automatisch.</p>
+        <p>Besucher werden für jeden Tag neu gezählt. Wer an drei Tagen kommt, zählt dreimal. Browser mit „Do Not Track“ werden nicht gezählt.</p>
+        <button class="ios-btn ios-btn-red" data-post="{% url 'insights_delete' site.key %}" data-confirm="{{ site.domain }} und alle Statistiken endgültig löschen?">Domain löschen</button>
+    </details>
+</div>
+{{ chart|json_script:"chart-data" }}
+{% endblock %}{% block extra_js %}<script src="{% static 'js/insights-dashboard.js' %}"></script>{% endblock %}

@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% block title %}News – JDS{% endblock %}{% block content %}
+{% extends "base.html" %}{% block title %}Aktuelle News und Meldungen – JDS{% endblock %}{% block description %}Aktuelle Meldungen aus dem JDS Magazin und Neuigkeiten von JDS auf einen Blick.{% endblock %}{% block content %}
 <div class="ios-section" style="max-width:1000px"><div class="page-head"><div><h1>News</h1><p>Neues rund um JDS.</p></div></div>
     <div class="news-grid">{% for a in articles %}<article class="ios-card news{% if forloop.first %} lead-news{% endif %}"><div class="news-meta"><span class="ios-badge">{{ a.category|default:a.source }}</span><time>{{ a.time }}</time></div><h2>{{ a.title }}</h2><p>{{ a.snippet }}</p></article>{% endfor %}</div>
 </div>{% endblock %}

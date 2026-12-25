@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal, InvalidOperation
 
 from django.shortcuts import resolve_url
@@ -34,3 +35,17 @@ def safe_next(request, target, default):
     ):
         return target
     return resolve_url(default)
+
+
+def client_ip(request):
+    forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
+    return forwarded.split(",")[0].strip() or request.META.get("REMOTE_ADDR", "")
+
+
+DOMAIN_RE = re.compile(r"([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]")
+
+
+def clean_domain(text):
+    """"https://Beispiel.de/seite" -> "beispiel.de"; "" if it is no public host name."""
+    domain = re.sub(r"^https?://", "", (text or "").strip().lower()).split("/")[0]
+    return domain if len(domain) <= 253 and DOMAIN_RE.fullmatch(domain) else ""

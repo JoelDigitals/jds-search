@@ -5,13 +5,19 @@ from django.contrib.auth import login, logout, authenticate, update_session_auth
 from django.contrib.auth.models import User
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db.models import Q
+from mail_app.delivery import user_for
 from mail_app.models import UserEmail
+from core import joel_digitals
+from core.app_views import NEXT_KEY
+from core.models import AppLink, AppRequest
 from core.news_data import NEWS_ARTICLES
+from core.seo import FAQ, website_schema
 from core.utils import safe_next
 
 
 def landing(request):
-    return render(request, "core/landing.html")
+    return render(request, "core/landing.html", {"schema": website_schema(request), "faq": FAQ})
 
 
 def login_view(request):
@@ -21,18 +27,33 @@ def login_view(request):
         next_url = request.POST.get("next") or request.GET.get("next", "")
 
         user = authenticate(request, username=login_id, password=password)
-        if user is None and "@" in login_id:
-            u = User.objects.filter(email=login_id).first()
-            if u:
-                user = authenticate(request, username=u.username, password=password)
+        if user is None:
+            # Also accept other capitalisation, the contact address and the JDS address.
+            owner = user_for(login_id)
+            names = User.objects.filter(Q(username__iexact=login_id) | Q(email__iexact=login_id))
+            names = [u.username for u in names[:3]] + ([owner.username] if owner else [])
+            for name in dict.fromkeys(names):
+                user = user or authenticate(request, username=name, password=password)
 
+        error = "Ungültige Anmeldedaten."
         if user is not None:
-            login(request, user)
-            return redirect(safe_next(request, next_url, "search_home"))
-        else:
-            return render(request, "core/login.html", {"error": "Ungültige Anmeldedaten.", "login_id": login_id, "next": next_url})
+            link = AppLink.objects.filter(user=user, confirm_login=True).first()
+            if not link:
+                login(request, user)
+                return redirect(safe_next(request, next_url, "search_home"))
+            try:
+                joel_digitals.start(request, link, AppRequest.LOGIN)
+                request.session[NEXT_KEY] = next_url
+                return redirect("login_confirm")
+            except joel_digitals.AppError as exc:
+                error = str(exc)
+        return render(request, "core/login.html", {
+            "error": error, "login_id": login_id, "next": next_url, "can_reset": joel_digitals.configured(),
+        })
 
-    return render(request, "core/login.html", {"next": request.GET.get("next", "")})
+    return render(request, "core/login.html", {
+        "next": request.GET.get("next", ""), "can_reset": joel_digitals.configured(),
+    })
 
 
 def register_view(request):
@@ -135,6 +156,8 @@ def profile_view(request):
 
     return render(request, "core/profile.html", {
         "api_keys": api_keys,
+        "app_link": AppLink.objects.filter(user=request.user).first(),
+        "app_ready": joel_digitals.configured(),
         "search_count": search_count,
         "mail_count": mail_count,
         "event_count": event_count,

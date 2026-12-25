@@ -9,6 +9,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
+from core.seo import DEMO_PREFIX, breadcrumbs, business_schema
 from core.utils import decimal_param
 from .models import DAY_LABELS, DAY_SHORT, BusinessProfile, BusinessReview, BusinessService
 
@@ -274,6 +275,10 @@ def profile_view(request, username):
         {
             "profile": profile,
             "is_owner": is_owner,
+            "schema": "" if username.startswith(DEMO_PREFIX) else (
+                business_schema(request, profile, reviews)
+                + breadcrumbs(request, ("Unternehmen", reverse("present_home")), (profile.business_name, request.path))
+            ),
             "services": services,
             "reviews": reviews,
             "tag_list": tag_list,

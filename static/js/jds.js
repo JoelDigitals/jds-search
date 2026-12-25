@@ -162,7 +162,39 @@
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') document.querySelectorAll('.ios-apps-drop.show,.ios-prof-drop.show').forEach(function (d) { d.classList.remove('show'); });
   });
+  /* Adds a button to every password field that shows what was typed. */
+  function passwordToggle(field) {
+    var box = document.createElement('div'), button = document.createElement('button');
+    function show(visible) {
+      field.type = visible ? 'text' : 'password';
+      button.setAttribute('aria-label', visible ? 'Passwort verbergen' : 'Passwort anzeigen');
+      button.title = button.getAttribute('aria-label');
+      button.innerHTML = '<svg class="ic"><use href="#i-eye' + (visible ? '-off' : '') + '"/></svg>';
+    }
+    var focused = document.activeElement === field;
+    box.className = 'pw-box'; button.type = 'button';
+    field.parentNode.insertBefore(box, field); box.appendChild(field); box.appendChild(button);
+    if (focused) field.focus();
+    show(false);
+    button.addEventListener('click', function () { show(field.type === 'password'); });
+    /* Browsers only offer to save the password if the field is of type password again. */
+    if (field.form) field.form.addEventListener('submit', function () { show(false); });
+  }
+  /* Waits until the request was answered in the Joel Digitals app, then sends the form. */
+  function waitForApp(form) {
+    var tries = 0;
+    function next() { if (++tries < 240) setTimeout(check, 2500); }
+    function check() {
+      fetch('?status=1', { headers: { Accept: 'application/json' } })
+        .then(function (r) { return r.json(); })
+        .then(function (d) { if (d.status === 'pending') next(); else form.submit(); })
+        .catch(next);
+    }
+    next();
+  }
   document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('input[type=password]').forEach(passwordToggle);
+    document.querySelectorAll('form[data-app-wait]').forEach(waitForApp);
     if (!store.get('jds-ck')) document.getElementById('cbar').style.display = 'flex';
     setTimeout(function () { document.querySelectorAll('.toast.success').forEach(function (t) { t.remove(); }); }, 6000);
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/static/sw.js').catch(function () {});

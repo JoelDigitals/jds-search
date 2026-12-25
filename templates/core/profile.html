@@ -6,5 +6,13 @@
         <div class="ios-input-group"><label for="em">Kontakt-E-Mail</label><input id="em" type="email" name="email" class="ios-input" value="{{ user.email }}"></div>
         <div class="ios-input-group"><label for="pw">Neues Passwort</label><input id="pw" type="password" name="password" class="ios-input" autocomplete="new-password" placeholder="Leer lassen, um es zu behalten"></div>
         <button class="ios-btn ios-btn-blue">Speichern</button></form></div>
+    {% if app_link or app_ready %}<div class="ios-card"><div class="ios-card-h">Joel-Digitals-App</div>
+        {% if app_link %}<p class="auth-text">Verknüpft mit {{ app_link.email }}. Damit kannst du dein Passwort zurücksetzen, falls du es vergisst.</p>
+        {% else %}<p class="auth-text">Verknüpfe die App, um dein Passwort zurücksetzen und Anmeldungen bestätigen zu können.</p>{% endif %}
+        <form method="POST" action="{% url 'app_settings' %}">{% csrf_token %}
+        {% if app_link %}<label class="auth-check"><input type="checkbox" name="confirm_login"{% if app_link.confirm_login %} checked{% endif %}> Jede Anmeldung in der App bestätigen</label>{% endif %}
+        <div class="ios-input-group"><label for="apw">Aktuelles Passwort</label><input id="apw" type="password" name="password" class="ios-input" autocomplete="current-password" required></div>
+        {% if app_link %}<button class="ios-btn ios-btn-blue" name="action" value="save">Speichern</button> <button class="ios-btn ios-btn-red" name="action" value="unlink">Verknüpfung lösen</button>
+        {% else %}<button class="ios-btn ios-btn-blue" name="action" value="link">App verknüpfen</button>{% endif %}</form></div>{% endif %}
     <div class="form-foot"><a href="{% url 'developer' %}" class="ios-btn">API-Keys ({{ api_keys|length }})</a><a href="{% url 'my_profile' %}" class="ios-btn">Mein Unternehmen</a>{% if user.is_staff %}<a href="{% url 'search_admin' %}" class="ios-btn">Suchindex</a>{% endif %}<a href="{% url 'logout' %}" class="ios-btn ios-btn-red push">Abmelden</a></div>
 </div>{% endblock %}

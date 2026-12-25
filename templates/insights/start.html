@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% load static %}{% block title %}Insights – JDS{% endblock %}{% block description %}Besucherstatistik für deine Website: ohne Cookies, ohne gespeicherte IP-Adressen.{% endblock %}{% block content %}
+<div class="ios-section in-start">
+    <h1>Sieh, was auf deiner Website passiert</h1>
+    <p>Besucher, Quellen, meistbesuchte Seiten und Geräte. Ohne Cookies und ohne gespeicherte IP-Adressen.</p>
+    <a href="{% url 'login' %}?next=/insights/" class="ios-btn ios-btn-blue">Anmelden und Domain hinzufügen</a>
+</div>{% endblock %}

@@ -46,3 +46,15 @@ def jds_domain(request):
         "jds_url_maps": sub_url("maps"),
         "jds_url_ads": "/search/ads/",
     }
+
+
+def seo(request):
+    from core.seo import is_indexable, site_url
+
+    return {
+        "site_url": site_url(request),
+        "canonical_url": site_url(request) + request.path,
+        "indexable": is_indexable(request),
+        "insights_key": settings.INSIGHTS_SITE_KEY,
+        "google_site_verification": settings.GOOGLE_SITE_VERIFICATION,
+    }

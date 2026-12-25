@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% block title %}{% if active_session %}{{ active_session.title }} – {% endif %}JDAI{% endblock %}
+{% extends "base.html" %}{% block title %}{% if active_session %}{{ active_session.title }} – {% endif %}JDAI – KI-Assistent mit Open-Source-Modellen{% endblock %}{% block description %}JDAI ist der KI-Assistent von JDS. Er beantwortet Fragen, schreibt Texte und arbeitet mit Open-Source-Modellen.{% endblock %}
 {% block content %}
 <div class="ai-shell" id="aiShell">
     {% if user.is_authenticated %}
@@ -110,7 +110,7 @@ document.addEventListener('DOMContentLoaded', function () {
     function check() {
         fetch('{% url "jdai_status" %}').then(function (r) { return r.json(); }).then(function (d) {
             var s = $('aiStatus'); s.hidden = false; s.className = 'ai-status' + (d.ok ? ' ok' : ' off');
-            s.textContent = d.ok ? 'Open-Source-Modell: ' + d.model : 'KI-Modell nicht verbunden.' + (d.reason ? ' ' + d.reason : '');
+            s.textContent = d.ok ? 'Open-Source-Modell: ' + d.model.split('/').pop().replace(':free', '') + (d.provider ? ' · ' + d.provider : '') : 'KI-Modell nicht verbunden.' + (d.reason ? ' ' + d.reason : '');
         }).catch(function () {});
     }
 

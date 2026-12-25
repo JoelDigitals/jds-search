@@ -1,7 +1,7 @@
-{% extends "base.html" %}{% block title %}JDS Search{% endblock %}
+{% extends "base.html" %}{% block title %}JDS Search – Suche, KI-Assistent, Karten und Marktplatz{% endblock %}{% block description %}JDS Search findet Webseiten, Unternehmen, Produkte und News. Mit KI-Assistent, Karten, Mail, Kalender und Marktplatz an einem Ort.{% endblock %}
 {% block content %}
 <div class="ios-landing"><div class="landing-mid">
-    <div class="ios-landing-logo"><span>J</span>DS</div>
+    <h1 class="ios-landing-logo"><span>J</span>DS</h1>
     <p class="ios-tagline">Suchen &middot; Finden &middot; Entdecken</p>
     <div class="ios-search-wrap">
         <form method="GET" action="{% url 'search_home' %}" id="sf">
@@ -29,8 +29,11 @@
         <a href="{% url 'news' %}"><i style="--c:#af52de"><svg class="ic"><use href="#i-news"/></svg></i>News</a>
     </nav>
     </div>
+    <section class="landing-faq" aria-label="Fragen und Antworten">
+        {% for question, answer in faq %}<div><h2>{{ question }}</h2><p>{{ answer }}</p></div>{% endfor %}
+    </section>
     <div class="ios-footer">
-        <div><a href="{% url 'privacy' %}">Datenschutz</a><a href="{% url 'privacy' %}#impressum">Impressum</a></div>
+        <div><a href="{% url 'privacy' %}">Datenschutz</a><a href="{% url 'privacy' %}#impressum">Impressum und Kontakt</a></div>
         <div><a href="{% url 'dns_guide' %}">Mail einrichten</a><a href="/api/">API</a></div>
     </div>
 </div>

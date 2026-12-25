@@ -6,6 +6,11 @@
 <link rel="manifest" href="{% static 'manifest.json' %}"><link rel="icon" href="{% static 'icon-192.png' %}"><link rel="apple-touch-icon" href="{% static 'icon-192.png' %}">
 <link rel="stylesheet" href="{% static 'css/style.css' %}">
 <script src="{% static 'js/jds.js' %}" defer></script>
+{% if google_site_verification %}<meta name="google-site-verification" content="{{ google_site_verification }}">{% endif %}
+{% if indexable %}<link rel="canonical" href="{{ canonical_url }}">{% else %}<meta name="robots" content="noindex">{% endif %}
+<meta property="og:type" content="website"><meta property="og:site_name" content="JDS Search"><meta property="og:locale" content="de_DE"><meta property="og:url" content="{{ canonical_url }}"><meta property="og:image" content="{% block og_image %}{{ site_url }}{% static 'icon-512.png' %}{% endblock %}">
+{{ schema }}
+{% if insights_key %}<script defer src="{% static 'js/insights.js' %}" data-site="{{ insights_key }}"></script>{% endif %}
 {% block extra_head %}{% endblock %}
 </head><body data-csrf="{{ csrf_token }}">
 {% include "partials/icons.html" %}

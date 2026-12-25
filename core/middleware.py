@@ -9,7 +9,7 @@ SUBDOMAIN_CONFIG = {
     "planner": {"name": "JDS Planer", "template": "planner/planner.html", "url_name": "planner_home", "prefix": "/planner/"},
     "marketplace": {"name": "JDS Marketplace", "template": "marketplace/marketplace.html", "url_name": "marketplace_home", "prefix": "/marketplace/"},
     "jdai": {"name": "JDAI", "template": "jdai/chat_subdomain.html", "url_name": "jdai_home", "prefix": "/jdai/"},
-    "insights": {"name": "JDS Insights", "template": "insights/insights.html", "url_name": "insights_home", "prefix": "/insights/"},
+    "insights": {"name": "JDS Insights", "template": "insights/start.html", "url_name": "insights_home", "prefix": "/insights/"},
     "present": {"name": "JDS Present", "template": "present/present_home.html", "url_name": "present_home", "prefix": "/present/"},
     "translate": {"name": "JDS Translate", "template": "core/translate.html", "url_name": "translate", "prefix": "/translate/"},
     "news": {"name": "JDS News", "template": "core/news.html", "url_name": "news", "prefix": "/news/"},
@@ -21,8 +21,8 @@ SUBDOMAIN_CONFIG = {
 
 # Always reachable regardless of subdomain restriction (auth flow, admin, static).
 SHARED_PATHS = (
-    "/login/", "/register/", "/logout/", "/admin/", "/favicon.ico", "/static/",
-    "/jdai/assist/", "/jdai/status/",
+    "/login/", "/password/", "/register/", "/logout/", "/admin/", "/favicon.ico", "/static/",
+    "/jdai/assist/", "/jdai/status/", "/insights/collect/",
 )
 
 BASE_DOMAINS = ("lvh.me", "jds-search.de")

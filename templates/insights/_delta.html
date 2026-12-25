@@ -1,0 +1,1 @@
+{% if t.delta != None %}<small{% if t.good == True %} class="good"{% elif t.good == False %} class="bad"{% endif %} title="Gegenüber dem Zeitraum davor">{% if t.delta > 0 %}▲ +{% elif t.delta < 0 %}▼ {% endif %}{{ t.delta }} %</small>{% else %}<small>&nbsp;</small>{% endif %}

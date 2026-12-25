@@ -1,9 +1,11 @@
 from django.shortcuts import render, redirect, get_object_or_404
+from django.urls import reverse
 from django.contrib.auth.decorators import login_required
 from django.db.models import Q
 from django.contrib import messages
 from django.http import Http404
 from django.views.decorators.http import require_POST
+from core.seo import DEMO_PREFIX, breadcrumbs, product_schema
 from core.utils import MAX_ID, decimal_param, int_param
 from .models import Category, Product, Cart, CartItem
 
@@ -47,11 +49,13 @@ def product_detail(request, pk):
     if request.user.is_authenticated:
         cart, _ = Cart.objects.get_or_create(user=request.user)
         cart_count = cart.count()
-    return render(
-        request,
-        "marketplace/product_detail.html",
-        {"product": product, "cart_count": cart_count},
-    )
+    context = {"product": product, "cart_count": cart_count}
+    if product.is_active and not product.seller.username.startswith(DEMO_PREFIX):
+        context["schema"] = product_schema(request, product) + breadcrumbs(
+            request, ("Marktplatz", reverse("marketplace_home")), (product.name, request.path))
+    else:
+        context["indexable"] = False
+    return render(request, "marketplace/product_detail.html", context)
 
 
 @login_required

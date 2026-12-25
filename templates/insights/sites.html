@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% load static %}{% block title %}Insights – JDS{% endblock %}{% block content %}
+<div class="ios-section">
+    <div class="page-head"><div><h1>Insights</h1><p>Besucherstatistik für deine Domains.</p></div>{% if user.is_staff %}<a href="{% url 'insights_jds' %}" class="ios-btn">JDS intern</a>{% endif %}</div>
+    {% if sites %}<div class="ios-card in-sites">
+        {% for site in sites %}<a href="{% url 'insights_site' site.key %}"><b>{{ site.domain }}</b><span><strong>{{ site.visitors }}</strong> Besucher in 30 Tagen</span></a>{% endfor %}
+    </div>{% endif %}
+    <form method="POST" class="ios-card in-add">{% csrf_token %}
+        <label for="domain">{% if sites %}Weitere Domain{% else %}Welche Domain möchtest du auswerten?{% endif %}</label>
+        <div><input id="domain" name="domain" class="ios-input" placeholder="meine-domain.de" autocapitalize="off" autocomplete="off" spellcheck="false" required><button class="ios-btn ios-btn-blue">Hinzufügen</button></div>
+    </form>
+</div>{% endblock %}

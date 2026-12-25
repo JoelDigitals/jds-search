@@ -20,6 +20,7 @@ class FakeModel(BaseHTTPRequestHandler):
     status = 200
     models = ["embed-small", "test-model"]
     rejects_reasoning = False
+    failing = {}
     requests = []
 
     def log_message(self, *args):
@@ -38,6 +39,8 @@ class FakeModel(BaseHTTPRequestHandler):
     def do_POST(self):
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         FakeModel.requests.append(payload)
+        if payload["model"] in self.failing:
+            return self._json(self.failing[payload["model"]], {"error": "nope"})
         if self.rejects_reasoning and "reasoning_effort" in payload:
             return self._json(400, {"error": "unknown field"})
         if self.status != 200:
@@ -174,6 +177,51 @@ class ServerProblemTests(ModelTestCase):
     def test_only_thinking_is_an_error(self):
         with patch.object(FakeModel, "pieces", ["<think>hm", "</think>"]):
             self.assertIn("error", self.lines("/jdai/send/", message="Hallo")[-1])
+
+
+class FreeProviderTests(ModelTestCase):
+    def setUp(self):
+        super().setUp()
+        hosted = override_settings(
+            GROQ_API_KEY="g", GROQ_BASE_URL=llm.settings.AI_BASE_URL, GROQ_MODELS="groq-a, groq-b",
+            OPENROUTER_API_KEY="o", OPENROUTER_BASE_URL=llm.settings.AI_BASE_URL,
+            OPENROUTER_MODELS="teuer/modell,gemma:free",
+        )
+        hosted.enable()
+        self.addCleanup(hosted.disable)
+
+    def models_asked(self):
+        return [request["model"] for request in FakeModel.requests]
+
+    def ask(self):
+        return self.text(self.lines("/jdai/send/", message="Hallo"))
+
+    def test_first_provider_answers(self):
+        self.assertEqual(self.ask(), "Hallo Welt")
+        self.assertEqual(self.models_asked(), ["groq-a"])
+        self.assertEqual(self.client.get("/jdai/status/").json(), {"ok": True, "model": "groq-a", "provider": "Groq"})
+
+    def test_next_provider_takes_over_and_limit_is_remembered(self):
+        with patch.object(FakeModel, "failing", {"groq-a": 429, "groq-b": 500}):
+            self.assertEqual(self.ask(), "Hallo Welt")
+            self.assertEqual(self.models_asked(), ["groq-a", "groq-b", "gemma:free"])
+            FakeModel.requests = []
+            self.ask()
+            self.assertEqual(self.models_asked(), ["groq-b", "gemma:free"])
+
+    def test_local_model_is_the_last_reserve(self):
+        with patch.object(FakeModel, "failing", {"groq-a": 401, "groq-b": 401, "gemma:free": 429}):
+            self.assertEqual(self.ask(), "Hallo Welt")
+        self.assertEqual(self.models_asked()[-1], "test-model")
+
+    def test_paid_models_are_never_used(self):
+        self.assertNotIn("teuer/modell", json.dumps(llm.providers()))
+
+    def test_limit_is_reported_when_nobody_is_left(self):
+        with override_settings(AI_BASE_URL="http://127.0.0.1:9/v1"), patch.object(FakeModel, "status", 429):
+            line = self.lines("/jdai/send/", message="Hallo")[-1]
+        self.assertIn("Limit", line["error"])
+        self.assertFalse(line["unavailable"])
 
 
 class AssistTests(ModelTestCase):

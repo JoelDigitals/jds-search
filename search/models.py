@@ -26,6 +26,10 @@ class DomainVerification(models.Model):
         return f"jds-verification={self.token}"
 
     @property
+    def file_name(self):
+        return f"jds-verify-{self.token[:12]}.html"
+
+    @property
     def meta_tag(self):
         return f'<meta name="jds-verify" content="{self.token}">'
 

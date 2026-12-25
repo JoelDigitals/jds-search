@@ -521,7 +521,7 @@ def build_ai_answer(query, hits, business_hit, business_hits=None):
             )
 
     web_hit = next((hit for hit in hits if hit["type"] == "web"), None)
-    if web_hit:
+    if web_hit and not business_hit:
         snippet = (web_hit["description"] or "").strip()[:180]
         if snippet:
             parts.append(f"Im Web findest du dazu: {web_hit['title']} – {snippet}")
@@ -557,6 +557,8 @@ def build_related_searches(query, category_counter):
             related.append(term)
 
     for category, _count in category_counter.most_common(4):
+        if category in ("Web", "News", "Unternehmen"):
+            continue
         add(category)
         if normalize_text(category) not in normalize_text(query):
             add(f"{category} {query}")

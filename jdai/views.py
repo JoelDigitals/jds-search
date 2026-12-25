@@ -99,7 +99,7 @@ def chat_home(request):
 
 def status_view(request):
     state = llm.status()
-    data = {"ok": state["ok"], "model": state["model"]}
+    data = {"ok": state["ok"], "model": state["model"], "provider": state["provider"]}
     if request.user.is_staff:
         data["reason"] = state["reason"]
     return JsonResponse(data)

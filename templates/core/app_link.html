@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% block title %}App verknüpfen – JDS{% endblock %}{% block content %}
+<div class="ios-auth-center"><div class="ios-auth-card"><h1><span>J</span>DS</h1><h2>App verknüpfen</h2>
+{% if error %}<p class="auth-error" role="alert">{{ error }}</p>{% endif %}
+<p class="auth-text">Öffne in der Joel-Digitals-App die Einstellungen, dann „Gerät verknüpfen“, und gib diesen Code ein:</p>
+<div class="auth-code auth-code-long">{{ code }}</div>
+<p class="auth-text">Der Code gilt 10 Minuten. Gib ihn an niemanden weiter.</p>
+<form method="POST" data-app-wait>{% csrf_token %}<button class="ios-submit">Ich habe den Code eingegeben</button></form>
+<div class="auth-links"><a href="{{ app_url }}" target="_blank" rel="noopener">Auf diesem Gerät öffnen</a><a href="{% url 'profile' %}">Abbrechen</a></div>
+</div></div>{% endblock %}

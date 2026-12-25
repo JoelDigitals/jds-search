@@ -4,7 +4,7 @@ import re
 import time
 from collections import Counter
 from decimal import Decimal
-from urllib.parse import urlencode
+from urllib.parse import unquote, urlencode, urlparse
 from xml.sax.saxutils import escape as xml_escape
 
 from django.conf import settings
@@ -19,7 +19,8 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from core.news_data import NEWS_ARTICLES
-from core.utils import decimal_param, int_param
+from core.seo import DEMO_PREFIX, FAQ, site_url
+from core.utils import clean_domain, client_ip, decimal_param, int_param
 from marketplace.models import Product
 from present.models import BusinessProfile, BusinessReview, city_from_address
 from . import engine
@@ -34,11 +35,6 @@ TYPE_LABELS = [
     ("web", "Web"),
     ("news", "News"),
 ]
-
-
-def get_client_ip(request):
-    x = request.META.get("HTTP_X_FORWARDED_FOR")
-    return x.split(",")[0].strip() if x else request.META.get("REMOTE_ADDR", "")
 
 
 def normalize_words(query):
@@ -408,6 +404,35 @@ def find_correction(query):
     return None
 
 
+def _breadcrumb(url):
+    """("beispiel.de", "ratgeber › heizung") for the line above a web result."""
+    parts = urlparse(url)
+    path = [unquote(part).replace("-", " ").replace("_", " ") for part in parts.path.split("/") if part]
+    return parts.netloc.removeprefix("www."), " › ".join(part[:40] for part in path[:3])
+
+
+SECTIONS = [("business", "Unternehmen", 3), ("web", "Web", 8), ("product", "Produkte", 4), ("news", "News", 3)]
+
+
+def _sections(hits, make_url):
+    sections = []
+    for kind, label, limit in SECTIONS:
+        own = [hit for hit in hits if hit["type"] == kind]
+        if own:
+            sections.append({
+                "type": kind, "label": label, "hits": own[:limit], "count": len(own),
+                "more_url": make_url(type=kind) if len(own) > limit else "", "best": own[0]["score"],
+            })
+    # Someone looking for "Restaurant" wants places first. News never pushes the actual answers down.
+    wanted = {"Titel exakt", "Titel", "Kategorie", "Leistung"}
+    sections.sort(key=lambda section: (
+        section["type"] == "news",
+        section["type"] != "business" or not wanted.intersection(section["hits"][0]["match_reasons"]),
+        -section["best"],
+    ))
+    return sections
+
+
 def search_home(request):
     started = time.perf_counter()
 
@@ -487,7 +512,6 @@ def search_home(request):
     correction = None
     map_points = []
     knowledge = None
-    knowledge_web = None
     business_hit = None
     category_counter = Counter()
 
@@ -497,12 +521,10 @@ def search_home(request):
     new_businesses = []
     cities = []
     recent_searches = []
+    sections = []
     stats = {}
 
     if query:
-        query_lower = query.lower()
-        words = normalize_words(query)
-
         hits = engine.collect_hits(query, user_lat, user_lng)
 
         category_counter = Counter(hit["category"] for hit in hits if hit.get("category"))
@@ -546,14 +568,21 @@ def search_home(request):
         else:
             filtered.sort(key=lambda h: h["score"], reverse=True)
 
+        for hit in filtered:
+            if hit["type"] == "web":
+                hit["site"], hit["crumb"] = _breadcrumb(hit["url"])
+
         total = len(filtered)
-        pages_total = math.ceil(total / PAGE_SIZE) if total else 0
+        # The overview shows the best hits of every type; the tabs hold the complete lists.
+        if active_type == "all" and sort == "relevance":
+            sections = _sections(filtered, make_url)
+        pages_total = math.ceil(total / PAGE_SIZE) if total and not sections else 0
         if pages_total:
             page = min(max(page, 1), pages_total)
         else:
             page = 1
         start = (page - 1) * PAGE_SIZE
-        page_results = filtered[start:start + PAGE_SIZE]
+        page_results = [] if sections else filtered[start:start + PAGE_SIZE]
 
         if pages_total > 1:
             window_start = max(1, page - 2)
@@ -592,13 +621,16 @@ def search_home(request):
             if (index + 1) % 4 == 0 and ad_index < len(ads):
                 results.append(("ad", ads[ad_index]))
                 ad_index += 1
+        if sections and ads and total >= 4:
+            sections[0]["ad"] = ads[0]
+            ad_index = 1
         for ad in ads[:ad_index]:
             AdCampaign.objects.filter(pk=ad.pk).update(impressions=F("impressions") + 1)
 
         SearchQuery.objects.create(
             user=request.user if request.user.is_authenticated else None,
             query=query,
-            ip_address=get_client_ip(request),
+            ip_address=client_ip(request),
             results_count=total,
         )
 
@@ -611,8 +643,6 @@ def search_home(request):
         if business_hit and business_hit["score"] < 25:
             business_hit = None
         knowledge = business_hit
-        web_candidates = [h for h in hits if h["type"] == "web"]
-        knowledge_web = max(web_candidates, key=lambda h: h["score"]) if web_candidates else None
         answer = engine.build_ai_answer(query, hits, business_hit, business_candidates)
         related_searches = engine.build_related_searches(query, category_counter)
 
@@ -797,7 +827,9 @@ def search_home(request):
 
     return render(request, "search/search.html", {
         "query": query,
+        "google_cse_id": settings.GOOGLE_CSE_ID,
         "results": results,
+        "sections": sections,
         "total": total,
         "counts": counts,
         "page": page,
@@ -832,7 +864,6 @@ def search_home(request):
         "related_searches": related_searches,
         "map_points": map_points,
         "knowledge": knowledge,
-        "knowledge_web": knowledge_web,
         "maps_url": maps_url,
         "popular_terms": popular_terms,
         "top_businesses": top_businesses,
@@ -868,13 +899,12 @@ def history_delete(request, pk):
 @login_required
 def verify_domain(request):
     if request.method == "POST":
-        domain = request.POST.get("domain", "").strip().lower()
-        domain = re.sub(r"^https?://", "", domain).split("/")[0]
+        domain = clean_domain(request.POST.get("domain"))
         method = request.POST.get("method", "dns")
         if method not in ("dns", "meta", "file"):
             method = "dns"
         # The server fetches this address, so only real public host names are allowed.
-        if len(domain) > 253 or not re.fullmatch(r"([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]", domain):
+        if not domain:
             messages.error(request, "Bitte gib eine gültige Domain ein, zum Beispiel meine-domain.de.")
             return redirect("verify_domain")
         if domain:
@@ -1149,13 +1179,16 @@ def dns_guide(request):
 
 
 def robots_view(request):
-    sitemap_url = request.build_absolute_uri(reverse("sitemap"))
+    sitemap_url = site_url(request) + reverse("root_sitemap")
     content = "\n".join([
         "User-agent: *",
         "Allow: /",
         "Disallow: /admin/",
         "Disallow: /search/admin/",
-        "Disallow: /api/",
+        "Disallow: /api/v1/",
+        # Result pages: not wanted by Google, and every visit would use up the web search quota.
+        "Disallow: /search/?",
+        "Disallow: /search/autocomplete/",
         "",
         f"Sitemap: {sitemap_url}",
         "",
@@ -1163,8 +1196,30 @@ def robots_view(request):
     return HttpResponse(content, content_type="text/plain; charset=utf-8")
 
 
+def llms_view(request):
+    """Short overview for AI systems (llmstxt.org)."""
+    site = site_url(request)
+    pages = [
+        ("search_home", "Suche", "Webseiten, Unternehmen, Produkte und News"),
+        ("present_home", "Unternehmen", "Profile mit Adresse, Öffnungszeiten und Bewertungen"),
+        ("maps_view", "Maps", "Unternehmen auf der Karte"),
+        ("marketplace_home", "Marktplatz", "Produkte von Nutzern"),
+        ("jdai_home", "JDAI", "KI-Assistent mit Open-Source-Modellen"),
+        ("translate", "Übersetzer", "Texte übersetzen"),
+        ("insights_home", "Insights", "Besucherstatistik und SEO-Prüfung für Websites"),
+        ("api_docs", "API", "Schnittstelle für Entwickler"),
+        ("privacy", "Datenschutz und Impressum", "Betreiber und Umgang mit Daten"),
+    ]
+    lines = ["# JDS Search", "", f"> {FAQ[0][1]}", "", "## Bereiche", ""]
+    lines += [f"- [{name}]({site}{reverse(url)}): {text}" for url, name, text in pages]
+    lines += ["", "## Fragen und Antworten", ""]
+    for question, answer in FAQ:
+        lines += [f"### {question}", "", answer, ""]
+    return HttpResponse("\n".join(lines), content_type="text/plain; charset=utf-8")
+
+
 def sitemap_view(request):
-    host = request.build_absolute_uri("/").rstrip("/")
+    host = site_url(request)
     entries = []
 
     def add(location, lastmod=None):
@@ -1172,16 +1227,14 @@ def sitemap_view(request):
             entries.append((location, lastmod))
 
     for name in [
-        "landing", "search_home", "maps_view", "present_home",
-        "news", "privacy", "marketplace_home",
+        "landing", "search_home", "jdai_home", "maps_view", "present_home", "marketplace_home",
+        "translate", "news", "insights_home", "api_docs", "privacy",
     ]:
-        try:
-            add(host + reverse(name))
-        except Exception:
-            continue
+        add(host + reverse(name))
 
     profiles = (
         BusinessProfile.objects.filter(is_published=True)
+        .exclude(user__username__startswith=DEMO_PREFIX)
         .select_related("user")
         .order_by("business_name")[:5000]
     )
@@ -1191,9 +1244,13 @@ def sitemap_view(request):
             profile.updated_at.strftime("%Y-%m-%d"),
         )
 
-    pages = SearchIndex.objects.filter(url__startswith=host).order_by("-indexed_at")[:1000]
-    for page in pages:
-        add(page.url, page.indexed_at.strftime("%Y-%m-%d"))
+    products = (
+        Product.objects.filter(is_active=True)
+        .exclude(seller__username__startswith=DEMO_PREFIX)
+        .order_by("-created_at")[:5000]
+    )
+    for product in products:
+        add(host + reverse("product_detail", args=[product.pk]), product.created_at.strftime("%Y-%m-%d"))
 
     xml = '<?xml version="1.0" encoding="UTF-8"?>\n'
     xml += '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'

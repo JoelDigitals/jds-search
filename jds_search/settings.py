@@ -1,6 +1,9 @@
 import os
 import sys
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -25,15 +28,34 @@ BRAVE_SEARCH_ENDPOINT = os.environ.get(
 )
 BRAVE_SEARCH_COUNTRY = os.environ.get("BRAVE_SEARCH_COUNTRY", "DE")
 BRAVE_SEARCH_LANG = os.environ.get("BRAVE_SEARCH_LANG", "de")
+# Tavily: 1,000 free searches a month without a credit card.
+TAVILY_API_KEY = os.environ.get("TAVILY_API_KEY", "")
 EXA_API_KEY = os.environ.get("EXA_API_KEY", "")
 EXA_SEARCH_ENDPOINT = os.environ.get("EXA_SEARCH_ENDPOINT", "https://api.exa.ai/search")
 WEB_SEARCH_TIMEOUT = int(os.environ.get("WEB_SEARCH_TIMEOUT", "8"))
-WEB_SEARCH_CACHE_TTL = int(os.environ.get("WEB_SEARCH_CACHE_TTL", "600"))
+WEB_SEARCH_CACHE_TTL = int(os.environ.get("WEB_SEARCH_CACHE_TTL", "21600"))
+
+# Google: results on the search page (ID of a Programmable Search Engine, max. 50 domains)
+# and the ownership code from Search Console.
+GOOGLE_CSE_ID = os.environ.get("GOOGLE_CSE_ID", "").strip()
+INSIGHTS_SITE_KEY = os.environ.get("INSIGHTS_SITE_KEY", "").strip()
+GOOGLE_SITE_VERIFICATION = os.environ.get("GOOGLE_SITE_VERIFICATION", "").strip()
+
+# Free hosted open-source models. A key is enough; JDAI tries them in this order,
+# then the server in AI_BASE_URL (a remote one is tried first).
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
+GROQ_BASE_URL = os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
+GROQ_MODELS = os.environ.get("GROQ_MODELS", "openai/gpt-oss-120b,openai/gpt-oss-20b,qwen/qwen3.8-27b")
+OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()
+OPENROUTER_BASE_URL = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+OPENROUTER_MODELS = os.environ.get(
+    "OPENROUTER_MODELS", "google/gemma-4-31b-it:free,z-ai/glm-5.3:free,openrouter/free"
+)
 
 # JDAI: any open-source model behind an OpenAI-compatible API.
 # Default is a local Ollama; Groq, OpenRouter, vLLM, LM Studio etc. work the same way.
 AI_ENABLED = os.environ.get("AI_ENABLED", "True").lower() in ("true", "1", "yes")
-AI_BASE_URL = os.environ.get("AI_BASE_URL", "http://127.0.0.1:11434/v1").rstrip("/")
+AI_BASE_URL = (os.environ.get("AI_BASE_URL") or "http://127.0.0.1:11434/v1").rstrip("/")
 AI_MODEL = os.environ.get("AI_MODEL", "qwen3.5:4b")
 AI_API_KEY = os.environ.get("AI_API_KEY", "")
 AI_TIMEOUT = int(os.environ.get("AI_TIMEOUT", "120"))
@@ -47,6 +69,11 @@ AI_RATE_LIMIT_ANON = int(os.environ.get("AI_RATE_LIMIT_ANON", "30"))
 
 # Without a payment provider, wallet top-ups are play money and only allowed in development.
 DEMO_WALLET = os.environ.get("DEMO_WALLET", str(DEBUG)).lower() in ("true", "1", "yes")
+
+# Confirming logins and password resets in the Joel Digitals app (SSO client in the admin of joel-digitals.de).
+JOEL_DIGITALS_URL = os.environ.get("JOEL_DIGITALS_URL", "https://joel-digitals.de").rstrip("/")
+JOEL_DIGITALS_CLIENT_ID = os.environ.get("JOEL_DIGITALS_CLIENT_ID", "").strip()
+JOEL_DIGITALS_CLIENT_SECRET = os.environ.get("JOEL_DIGITALS_CLIENT_SECRET", "").strip()
 
 # Shared secret for /mail/webhook/?secret=... (empty = webhook accepts every request).
 MAIL_WEBHOOK_SECRET = os.environ.get("MAIL_WEBHOOK_SECRET", "")
@@ -98,6 +125,7 @@ TEMPLATES = [
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
                 "core.context_processors.jds_domain",
+                "core.context_processors.seo",
             ],
         },
     },
@@ -106,16 +134,25 @@ TEMPLATES = [
 WSGI_APPLICATION = "jds_search.wsgi.application"
 
 USE_SUPABASE = os.environ.get("USE_SUPABASE", "True").lower() in ("true", "1", "yes")
+if sys.argv[1:2] == ["test"]:
+    USE_SUPABASE = False  # tests never touch the real database server
 
 if USE_SUPABASE:
+    # Format: postgresql://USER:PASSWORT@HOST:PORT/DATENBANK
+    db_url = urlsplit(os.environ.get("DATABASE_URL", "").strip())
+    if db_url.scheme not in ("postgres", "postgresql") or not (db_url.hostname and db_url.password):
+        raise ImproperlyConfigured(
+            "DATABASE_URL fehlt oder ist unvollständig. In .env oder bei Render setzen, "
+            "oder USE_SUPABASE=False für die lokale SQLite-Datei."
+        )
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
-            "NAME": "postgres",
-            "USER": "postgres.bdbhxdpvxevvlzsygabq",
-            "PASSWORD": os.environ.get("SUPABASE_DB_PASSWORD", "J2E8L0JDS2025!"),
-            "HOST": "aws-0-eu-west-1.pooler.supabase.com",
-            "PORT": "6543",
+            "NAME": unquote(db_url.path.lstrip("/")) or "postgres",
+            "USER": unquote(db_url.username or ""),
+            "PASSWORD": unquote(db_url.password),
+            "HOST": db_url.hostname,
+            "PORT": str(db_url.port or 5432),
             "OPTIONS": {"sslmode": "require"},
         }
     }
@@ -160,6 +197,11 @@ LOGOUT_REDIRECT_URL = "/"
 if not DEBUG:
     CSRF_COOKIE_DOMAIN = ".jds-search.de"
     SESSION_COOKIE_DOMAIN = ".jds-search.de"
+else:
+    # Browsers share cookies between all ports of localhost. Own names keep other
+    # Django projects running there from logging JDS users out.
+    SESSION_COOKIE_NAME = "jds_sessionid"
+    CSRF_COOKIE_NAME = "jds_csrftoken"
 
 CSRF_TRUSTED_ORIGINS = [
     "https://*.jds-search.de", "https://jds-search.de",
@@ -167,6 +209,9 @@ CSRF_TRUSTED_ORIGINS = [
     "http://localhost:8000", "http://127.0.0.1:8000",
 ]
 
-# Deliberately slow password hashing only costs time in test runs.
+# Tests must not use real accounts, and slow password hashing only costs time there.
 if sys.argv[1:2] == ["test"]:
+    GROQ_API_KEY = OPENROUTER_API_KEY = TAVILY_API_KEY = BRAVE_SEARCH_API_KEY = EXA_API_KEY = ""
+    JOEL_DIGITALS_CLIENT_ID = JOEL_DIGITALS_CLIENT_SECRET = ""
+    INSIGHTS_SITE_KEY = GOOGLE_CSE_ID = GOOGLE_SITE_VERIFICATION = ""
     PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]

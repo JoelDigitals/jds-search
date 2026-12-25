@@ -1,0 +1,46 @@
+{% load search_extras %}
+{% if hit.type == "business" %}
+<article class="hit hit-biz">
+    <a href="{{ hit.url }}" class="hit-logo" tabindex="-1" aria-hidden="true">{% if hit.logo %}<img src="{{ hit.logo }}" alt="">{% else %}{{ hit.title|slice:":1" }}{% endif %}</a>
+    <div class="hit-body">
+        <h3><a href="{{ hit.url }}">{{ hit.title|highlight:query }}</a></h3>
+        <div class="hit-line">
+            {% if hit.rating %}<span class="hit-rate"><i>★</i> {{ hit.rating_text }} <small>({{ hit.reviews }})</small></span>{% endif %}
+            {% if hit.category %}<span>{{ hit.category }}</span>{% endif %}{% if hit.city %}<span>{{ hit.city }}</span>{% endif %}{% if hit.distance_text %}<span>{{ hit.distance_text }}</span>{% endif %}
+        </div>
+        <div class="hit-line">
+            {% if hit.open_now %}<span class="hit-open">Jetzt geöffnet</span>{% elif hit.open_now == False %}<span class="hit-closed">Geschlossen</span>{% endif %}
+            {% if hit.today_hours %}<span>Heute {{ hit.today_hours }}</span>{% endif %}
+            {% if hit.address %}<span>{{ hit.address }}</span>{% endif %}
+        </div>
+        <p>{{ hit.description|truncatechars:150|highlight:query }}</p>
+        {% if hit.service_matches %}<div class="hit-line"><span>Bietet an: {{ hit.service_matches|join:", " }}</span></div>{% endif %}
+        <div class="hit-links">
+            {% if hit.phone %}<a href="tel:{{ hit.phone }}">Anrufen</a>{% endif %}
+            {% if hit.website %}<a href="{{ hit.website }}" target="_blank" rel="noopener">Website</a>{% endif %}
+            {% if hit.has_location %}<a href="{% url 'maps_view' %}?q={{ hit.title|urlencode }}">Auf der Karte</a>{% endif %}
+        </div>
+    </div>
+</article>
+{% elif hit.type == "product" %}
+<a href="{{ hit.url }}" class="hit-product">
+    {% if hit.image %}<img src="{{ hit.image }}" alt="" loading="lazy">{% else %}<span class="hit-ph" aria-hidden="true">{{ hit.title|slice:":1" }}</span>{% endif %}
+    <span class="hit-product-text"><b>{{ hit.price_text }} €</b><span class="hit-product-name">{{ hit.title|highlight:query }}</span><small>{{ hit.seller }}</small></span>
+</a>
+{% elif hit.type == "news" %}
+<article class="hit">
+    <div class="hit-body">
+        <div class="hit-line"><span>{{ hit.source }}</span><span>{{ hit.date }}</span></div>
+        <h3><a href="{{ hit.url }}">{{ hit.title|highlight:query }}</a></h3>
+        <p>{{ hit.description|truncatechars:160|highlight:query }}</p>
+    </div>
+</article>
+{% else %}
+<article class="hit">
+    <div class="hit-body">
+        <div class="hit-site"><span class="hit-icon" aria-hidden="true">{{ hit.site|slice:":1"|upper }}</span><span class="hit-site-text"><b>{{ hit.site }}{% if hit.verified %} <em title="Die Domain ist bestätigt">✓ Bestätigt</em>{% endif %}</b>{% if hit.crumb %}<small>{{ hit.crumb }}</small>{% endif %}</span></div>
+        <h3><a href="{{ hit.url }}">{{ hit.title|highlight:query }}</a></h3>
+        <p>{% if hit.date and hit.date != "Live" %}<time>{{ hit.date }}</time> {% endif %}{{ hit.description|truncatechars:230|highlight:query }}</p>
+    </div>
+</article>
+{% endif %}

@@ -13,14 +13,32 @@ services:
         value: "False"
       - key: USE_SUPABASE
         value: "True"
+      - key: DATABASE_URL
+        sync: false
       - key: PYTHON_VERSION
         value: "3.13"
-      # JDAI: OpenAI-compatible provider of an open-source model (set the values in the Render dashboard)
+      # Keys for AI, web search and Google (see .env.example; set the values in the Render dashboard)
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: GOOGLE_CSE_ID
+        sync: false
+      - key: INSIGHTS_SITE_KEY
+        sync: false
+      - key: GOOGLE_SITE_VERIFICATION
+        sync: false
       - key: AI_BASE_URL
         sync: false
       - key: AI_MODEL
         sync: false
       - key: AI_API_KEY
+        sync: false
+      - key: JOEL_DIGITALS_CLIENT_ID
+        sync: false
+      - key: JOEL_DIGITALS_CLIENT_SECRET
         sync: false
       - key: BASE_DOMAIN
         value: "jds-search.de"

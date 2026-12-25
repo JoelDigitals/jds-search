@@ -1,0 +1,37 @@
+{% extends "base.html" %}{% block title %}SEO, GEO und AEO von {{ site.domain }} – Insights{% endblock %}{% block content %}
+<div class="ios-section in">
+    <div class="page-head">
+        <div><h1>{{ site.domain }}</h1><p><a href="{% url 'insights_home' %}">Alle Domains</a></p></div>
+        {% if audit %}<form method="POST" data-check>{% csrf_token %}<button class="ios-btn ios-btn-blue">Neu prüfen</button></form>{% endif %}
+    </div>
+    <nav class="in-nav" aria-label="Bereich"><a href="{% url 'insights_site' site.key %}">Besuche</a><a href="{% url 'insights_check' site.key %}" class="on" aria-current="page">SEO, GEO und AEO</a></nav>
+
+    {% if not audit %}
+    <section class="ios-card in-setup">
+        <h2>Wie gut wird {{ site.domain }} gefunden?</h2>
+        <p>Die Prüfung liest die Startseite und bis zu fünf weitere Seiten. Du siehst danach, was bei Suchmaschinen, KI-Assistenten und direkten Antworten fehlt und wie du es behebst.</p>
+        <form method="POST" data-check>{% csrf_token %}<button class="ios-btn ios-btn-blue">Website prüfen</button></form>
+    </section>
+    {% else %}
+    <div class="ck-scores">{% for a in areas %}<a href="#{{ a.key }}" class="ios-card">
+        <span>{{ a.label }}</span><strong>{{ a.score }}<small> von 100</small></strong>
+        <i class="{{ a.level }}"><em style="width:{{ a.score }}%"></em></i>
+        <p>{{ a.text }}</p>{% if a.change %}<p class="ck-change">{% if a.change > 0 %}▲ +{% else %}▼ {% endif %}{{ a.change }} seit der letzten Prüfung</p>{% endif %}
+    </a>{% endfor %}</div>
+
+    {% for a in areas %}<section class="ios-card ck-area" id="{{ a.key }}">
+        <h2>{{ a.label }}</h2>
+        {% for c in a.todo %}<div class="ck-item"><b class="ck-state {{ c.state }}">{% if c.state == "bad" %}✕ Wichtig{% else %}! Verbessern{% endif %}</b><div><h3>{{ c.title }}</h3><p>{{ c.text }}</p>{% if c.code %}<details><summary>Beispiel zeigen</summary><pre>{{ c.code }}</pre></details>{% endif %}</div></div>{% empty %}<p class="ck-done">Hier gibt es nichts zu verbessern.</p>{% endfor %}
+        {% if a.fine %}<details class="ck-fine"><summary>{{ a.fine|length }} Punkt{{ a.fine|length|pluralize:"e" }} in Ordnung</summary>{% for c in a.fine %}<p><b>{{ c.title }}:</b> {{ c.text }}</p>{% endfor %}</details>{% endif %}
+        {% for c in a.notes %}<p class="ck-note"><b>{{ c.title }}:</b> {{ c.text }}</p>{% endfor %}
+    </section>{% endfor %}
+
+    <section class="ios-card ck-area"><h2>Geprüfte Seiten</h2>
+        {% for p in audit.data.pages %}<div class="ck-page"><a href="{{ p.url }}" target="_blank" rel="noopener nofollow">{{ p.title|default:"Ohne Titel" }}</a><small>{{ p.path }} · {% if p.status >= 400 %}Fehler {{ p.status }}{% else %}{{ p.words }} Wörter{% endif %}</small><p>{{ p.description|default:"Keine Beschreibung" }}</p></div>{% endfor %}
+    </section>
+    <p class="ck-foot">Geprüft am {{ audit.created_at|date:"j. F Y, H:i" }} Uhr. Die Punkte sind eine Einschätzung von JDS, keine Bewertung von Google oder KI-Anbietern. Sie garantieren keine Platzierung.</p>
+    {% endif %}
+</div>{% endblock %}{% block extra_js %}<script>
+document.querySelectorAll('[data-check]').forEach(function (f) { f.addEventListener('submit', function () { var b = f.querySelector('button'); b.disabled = true; b.textContent = 'Wird geprüft …'; }); });
+addEventListener('pageshow', function (e) { if (e.persisted) location.reload(); });
+</script>{% endblock %}

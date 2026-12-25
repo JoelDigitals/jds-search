@@ -15,9 +15,8 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         if not is_configured():
             raise CommandError(
-                "Keine Live-Websuche konfiguriert. Setze BRAVE_SEARCH_API_KEY "
-                "(oder EXA_API_KEY mit WEB_SEARCH_PROVIDER=exa). "
-                "Google-Scraping wird bewusst nicht unterstützt."
+                "Keine Websuche eingerichtet. Setze TAVILY_API_KEY (kostenlos), BRAVE_SEARCH_API_KEY "
+                "oder EXA_API_KEY in der .env."
             )
 
         query = options["query"].strip()

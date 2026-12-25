@@ -14,6 +14,6 @@ class Command(BaseCommand):
             "Google-Scraping wurde deaktiviert: Es verstößt gegen die Google-Nutzungsbedingungen "
             "und wird durch Bot-Schutz blockiert. Die offizielle Custom-Search-JSON-API ist für "
             "neue Kunden geschlossen und endet am 01.01.2027. "
-            "Nutze stattdessen: python manage.py web_index \"suchbegriff\" "
-            "mit BRAVE_SEARCH_API_KEY oder EXA_API_KEY."
+            "Google-Treffer zeigt die Suchseite, wenn GOOGLE_CSE_ID gesetzt ist. "
+            "Webseiten in den eigenen Index holen: python manage.py web_index \"suchbegriff\""
         )

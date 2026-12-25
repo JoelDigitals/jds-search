@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% block title %}{{ product.name }} – JDS Marktplatz{% endblock %}{% block content %}
+{% extends "base.html" %}{% block title %}{{ product.name }} – JDS Marktplatz{% endblock %}{% block description %}{{ product.name }} für {{ product.price }} € auf dem JDS Marktplatz. {{ product.description|truncatechars:110 }}{% endblock %}{% block content %}
 <div class="ios-section" style="max-width:900px">
     <a href="{% url 'marketplace_home' %}" class="ios-btn ios-btn-sm" style="margin-bottom:16px"><svg class="ic"><use href="#i-left"/></svg>Marktplatz</a>
     {% if not product.is_active %}<div class="alert">Dieses Produkt ist nicht mehr im Marktplatz sichtbar.</div>{% endif %}

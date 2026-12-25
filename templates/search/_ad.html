@@ -1,0 +1,5 @@
+<article class="hit hit-ad"><div class="hit-body">
+    <div class="hit-line"><b>Anzeige</b><span>{{ ad.target_url|truncatechars:50 }}</span></div>
+    <h3><a href="{% url 'ad_click' ad.id %}" target="_blank" rel="noopener nofollow">{{ ad.title }}</a></h3>
+    <p>{{ ad.description }}</p>
+</div></article>
