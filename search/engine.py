@@ -1,19 +1,29 @@
 import difflib
+import logging
 import math
 import re
 import unicodedata
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
-from django.db.models import Avg, Count, OuterRef, Q, Subquery
+from django.db import connections
+from django.db.models import Avg, Count, OuterRef, Subquery
+from django.db.models.functions import Left
 from django.urls import reverse
 from django.utils import timezone
 
 from core.news_data import NEWS_ARTICLES
 from marketplace.models import Product
-from present.models import BusinessProfile, BusinessReview, BusinessService, city_from_address
+from present.models import BusinessProfile, BusinessReview
+from . import snapshot
 from . import web_search as live_search
 from .models import SearchIndex, SearchQuery
+
+logger = logging.getLogger(__name__)
+
+# Live web results are fetched while the database is being searched.
+_live_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="live-search")
 
 SEARCH_SYNONYMS = {
     "restaurant": {"pizzeria", "bistro", "gaststaette", "essen", "italiener", "kueche", "lokal"},
@@ -104,21 +114,39 @@ def haversine_km(lat1, lon1, lat2, lon2):
     return radius * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
-def _fuzzy_token(word, tokens):
+def _similar(word, token):
+    if abs(len(token) - len(word)) > 2:
+        return False
+    # Cheap upper limit of the ratio; it spares most tokens the slow comparison.
+    if 2 * sum(char in word for char in token) < 0.82 * (len(word) + len(token)):
+        return False
+    return difflib.SequenceMatcher(None, word, token).ratio() >= 0.82
+
+
+def similar_tokens(word, tokens):
+    """The tokens that could be a misspelling of the word."""
     if len(word) < 5:
-        return None
-    for token in tokens:
-        if abs(len(token) - len(word)) > 2:
-            continue
-        if difflib.SequenceMatcher(None, word, token).ratio() >= 0.82:
-            return token
-    return None
+        return frozenset()
+    return frozenset(token for token in tokens if _similar(word, token))
+
+
+def prepare_document(title, fields):
+    """The part of the scoring that does not depend on the query: (title, fields, tokens)."""
+    joined = " ".join([str(title or "")] + [str(value or "") for value, _weight, _label in fields])
+    return (
+        normalize_text(title),
+        [(normalize_text(value), weight, label) for value, weight, label in fields],
+        frozenset(tokenize(joined)),
+    )
 
 
 def score_document(title, fields, query_lower, words):
-    title_norm = normalize_text(title)
-    joined = " ".join([str(title or "")] + [str(value or "") for value, _weight, _label in fields])
-    tokens = set(tokenize(joined))
+    return score_prepared(prepare_document(title, fields), query_lower, words)
+
+
+def score_prepared(document, query_lower, words, similar=None):
+    """similar: {word: similar tokens of all documents}, to compare every token only once."""
+    title_norm, normalized_fields, tokens = document
     exact = normalize_text(query_lower).strip()
 
     score = 0
@@ -135,8 +163,6 @@ def score_document(title, fields, query_lower, words):
         elif exact in title_norm:
             score += 45
             reasons.append("Titel")
-
-    normalized_fields = [(normalize_text(value), weight, label) for value, weight, label in fields]
 
     for word in words:
         variants = word_variants(word)
@@ -159,8 +185,8 @@ def score_document(title, fields, query_lower, words):
                 break
 
         if not hit:
-            token = _fuzzy_token(normalize_text(word), tokens)
-            if token:
+            candidates = similar[word] if similar is not None else similar_tokens(normalize_text(word), tokens)
+            if not tokens.isdisjoint(candidates):
                 score += 5
                 matched.add(word)
                 if "Ähnlich" not in reasons:
@@ -186,9 +212,14 @@ def _service_matches(services, words):
     return matches[:3]
 
 
-def collect_business_hits(query_lower, words, user_lat=None, user_lng=None):
+def business_rows():
+    """Published businesses with services, rating and latest review."""
+    return snapshot.get("businesses", 60, _load_businesses)
+
+
+def _load_businesses():
     latest_review = BusinessReview.objects.filter(profile=OuterRef("pk")).order_by("-created_at")
-    rows = (
+    return list(
         BusinessProfile.objects.filter(is_published=True)
         .select_related("user")
         .prefetch_related("services")
@@ -201,9 +232,11 @@ def collect_business_hits(query_lower, words, user_lat=None, user_lng=None):
         .order_by("-updated_at")[:500]
     )
 
+
+def collect_business_hits(query_lower, words, user_lat=None, user_lng=None):
     hits = []
     now = timezone.now()
-    for profile in rows:
+    for profile in business_rows():
         services = list(profile.services.all())
         fields = [
             (profile.slogan, 22, "Slogan"),
@@ -313,22 +346,40 @@ def collect_business_hits(query_lower, words, user_lat=None, user_lng=None):
     return hits
 
 
-def collect_web_hits(query, query_lower, words, live=True):
-    rows = SearchIndex.objects.only(
-        "id", "url", "title", "description", "content", "category", "domain",
-        "is_verified", "page_rank", "indexed_at",
-    ).order_by("-indexed_at")[:500]
+def web_index():
+    """([(page, prepared document)], all tokens) of the local web index."""
+    return snapshot.get("web", 600, _load_web_index, stale=86400)
+
+
+def _load_web_index():
+    rows = (
+        SearchIndex.objects.annotate(text=Left("content", 4000))
+        .defer("content")
+        .order_by("-indexed_at")[:500]
+    )
+    pages = []
+    tokens = set()
+    for row in rows:
+        document = prepare_document(row.title, [
+            (row.description, 14, "Beschreibung"),
+            (row.text, 3, "Inhalt"),
+            (row.category, 18, "Kategorie"),
+            (row.domain, 8, "Domain"),
+        ])
+        tokens |= document[2]
+        row.text = (row.text or "")[:220]
+        pages.append((row, document))
+    return pages, tokens
+
+
+def collect_web_hits(query, query_lower, words, live_results=()):
+    pages, tokens = web_index()
+    similar = {word: similar_tokens(normalize_text(word), tokens) for word in words}
 
     hits = []
     seen_urls = set()
-    for row in rows:
-        fields = [
-            (row.description, 14, "Beschreibung"),
-            ((row.content or "")[:4000], 3, "Inhalt"),
-            (row.category, 18, "Kategorie"),
-            (row.domain, 8, "Domain"),
-        ]
-        score, matched, reasons = score_document(row.title, fields, query_lower, words)
+    for row, document in pages:
+        score, matched, reasons = score_prepared(document, query_lower, words, similar)
         if score <= 0:
             continue
         if row.is_verified:
@@ -341,7 +392,7 @@ def collect_web_hits(query, query_lower, words, live=True):
             "type": "web",
             "title": row.title,
             "url": row.url,
-            "description": row.description or (row.content or "")[:220],
+            "description": row.description or row.text,
             "category": row.category or "Web",
             "domain": row.domain,
             "verified": row.is_verified,
@@ -355,7 +406,7 @@ def collect_web_hits(query, query_lower, words, live=True):
             "match_reasons": reasons[:3],
         })
 
-    for index, item in enumerate(live_search.search_web(query, count=10) if live else []):
+    for index, item in enumerate(live_results):
         url = (item.get("url") or "").strip()
         if not url or url in seen_urls:
             continue
@@ -382,15 +433,17 @@ def collect_web_hits(query, query_lower, words, live=True):
     return hits
 
 
-def collect_product_hits(query_lower, words):
-    rows = (
+def product_rows():
+    return snapshot.get("products", 60, lambda: list(
         Product.objects.filter(is_active=True)
         .select_related("category", "seller")
         .order_by("-created_at")[:300]
-    )
+    ))
 
+
+def collect_product_hits(query_lower, words):
     hits = []
-    for product in rows:
+    for product in product_rows():
         category = product.category.name if product.category else "Marktplatz"
         fields = [
             (product.description, 14, "Beschreibung"),
@@ -461,10 +514,14 @@ def collect_hits(query, user_lat=None, user_lng=None, live=True):
     words = query_words(query)
     if not words:
         return []
-    hits = []
-    hits.extend(collect_web_hits(query, query_lower, words, live))
-    hits.extend(collect_business_hits(query_lower, words, user_lat, user_lng))
-    hits.extend(collect_product_hits(query_lower, words))
+    pending = None
+    if live and live_search.is_configured():
+        pending = _live_pool.submit(live_search.search_web, query, count=10)
+    business_hits = collect_business_hits(query_lower, words, user_lat, user_lng)
+    product_hits = collect_product_hits(query_lower, words)
+    hits = collect_web_hits(query, query_lower, words, pending.result() if pending else [])
+    hits.extend(business_hits)
+    hits.extend(product_hits)
     hits.extend(collect_news_hits(query_lower, words))
     return hits
 
@@ -569,24 +626,25 @@ def build_related_searches(query, category_counter):
     return related[:8]
 
 
+def _load_vocabulary():
+    """Words that a misspelled query may be corrected to."""
+    words = set()
+    for row, _document in web_index()[0][:300]:
+        words.update(tokenize(row.title))
+    for profile in business_rows()[:200]:
+        for text in (profile.business_name, profile.category, profile.tags):
+            words.update(tokenize(text))
+        for service in profile.services.all():
+            words.update(tokenize(service.name))
+    return words
+
+
 def find_correction(query):
     query = query.strip()
     if not query:
         return None
 
-    candidates = set()
-    for title in SearchIndex.objects.values_list("title", flat=True)[:300]:
-        candidates.update(tokenize(title))
-    for name in BusinessProfile.objects.filter(is_published=True).values_list("business_name", flat=True)[:200]:
-        candidates.update(tokenize(name))
-    for category in BusinessProfile.objects.exclude(category="").values_list("category", flat=True)[:120]:
-        candidates.update(tokenize(category))
-    for tags in BusinessProfile.objects.exclude(tags="").values_list("tags", flat=True)[:200]:
-        candidates.update(tokenize(tags))
-    for service in BusinessService.objects.values_list("name", flat=True)[:300]:
-        candidates.update(tokenize(service))
-
-    candidates.discard("")
+    candidates = snapshot.get("vocabulary", 600, _load_vocabulary)
     corrected = []
     for word in query.split():
         base = normalize_text(word)
@@ -624,48 +682,34 @@ def autocomplete_items(query, user=None):
     if len(query) < 2:
         return items
 
-    for profile in (
-        BusinessProfile.objects.filter(is_published=True)
-        .filter(
-            Q(business_name__icontains=query)
-            | Q(category__icontains=query)
-            | Q(tags__icontains=query)
-            | Q(address__icontains=query)
-        )
-        .select_related("user")[:6]
-    ):
+    needle = query.lower()
+
+    def contains(*texts):
+        return any(needle in (text or "").lower() for text in texts)
+
+    businesses = business_rows()
+    found = [p for p in businesses if contains(p.business_name, p.category, p.tags, p.address)]
+    for profile in found[:6]:
         meta = " · ".join(part for part in [profile.category, profile.city] if part)
         add(profile.business_name, "Unternehmen", meta)
 
-    for service in (
-        BusinessService.objects.filter(
-            Q(name__icontains=query) | Q(description__icontains=query)
-        )
-        .select_related("profile")[:4]
-    ):
-        add(service.name, "Leistung", service.profile.business_name)
+    services = [
+        (service.name, profile.business_name)
+        for profile in businesses for service in profile.services.all()
+        if contains(service.name, service.description)
+    ]
+    for name, business_name in services[:4]:
+        add(name, "Leistung", business_name)
 
-    for product in (
-        Product.objects.filter(is_active=True)
-        .filter(Q(name__icontains=query) | Q(description__icontains=query))
-        .select_related("category")[:4]
-    ):
+    for product in [p for p in product_rows() if contains(p.name, p.description)][:4]:
         category = product.category.name if product.category else "Marktplatz"
         add(product.name, "Produkt", f"{category} · {product.price:.2f} €".replace(".", ","))
 
-    for category in (
-        BusinessProfile.objects.filter(is_published=True, category__icontains=query)
-        .values_list("category", flat=True)
-        .distinct()[:4]
-    ):
+    for category in list(dict.fromkeys(p.category for p in businesses if contains(p.category)))[:4]:
         add(category, "Kategorie")
 
-    city_counter = Counter()
-    needle = normalize_text(query)
-    for address in BusinessProfile.objects.filter(is_published=True).values_list("address", flat=True):
-        city = city_from_address(address)
-        if city and needle in normalize_text(city):
-            city_counter[city] += 1
+    needle_norm = normalize_text(query)
+    city_counter = Counter(p.city for p in businesses if p.city and needle_norm in normalize_text(p.city))
     for city, count in city_counter.most_common(3):
         add(city, "Ort", f"{count} Unternehmen")
 
@@ -675,3 +719,15 @@ def autocomplete_items(query, user=None):
             add(past, "Verlauf")
 
     return items[:10]
+
+
+def warm_up():
+    """Load the search data in advance, so the first visitor after a start does not wait."""
+    try:
+        web_index()
+        business_rows()
+        product_rows()
+    except Exception:
+        logger.exception("Loading the search data in advance failed")
+    finally:
+        connections.close_all()

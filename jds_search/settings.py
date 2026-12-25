@@ -154,6 +154,11 @@ if USE_SUPABASE:
             "HOST": db_url.hostname,
             "PORT": str(db_url.port or 5432),
             "OPTIONS": {"sslmode": "require"},
+            # A new encrypted connection takes several round trips, so keep it for the next request.
+            "CONN_MAX_AGE": int(os.environ.get("CONN_MAX_AGE", "600")),
+            "CONN_HEALTH_CHECKS": True,
+            # Supabase's pooler (port 6543) hands every transaction to a different session.
+            "DISABLE_SERVER_SIDE_CURSORS": True,
         }
     }
 else:
@@ -187,6 +192,19 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "core.static_storage.VersionedStaticFilesStorage"},
+}
+# Render sets both variables. Without them (development) browsers always ask for the current file.
+STATIC_VERSION = os.environ.get("RENDER_GIT_COMMIT", "")[:8]
+if os.environ.get("RENDER"):
+    WHITENOISE_AUTOREFRESH = False
+    WHITENOISE_USE_FINDERS = True
+    WHITENOISE_MAX_AGE = 86400 if STATIC_VERSION else 60
+
+# Keep the data the search works on in memory (search/snapshot.py).
+SEARCH_SNAPSHOTS = sys.argv[1:2] != ["test"]
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 

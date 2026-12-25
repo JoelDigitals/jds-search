@@ -1,5 +1,6 @@
 import difflib
 import math
+import random
 import re
 import time
 from collections import Counter
@@ -23,7 +24,7 @@ from core.seo import DEMO_PREFIX, FAQ, site_url
 from core.utils import clean_domain, client_ip, decimal_param, int_param
 from marketplace.models import Product
 from present.models import BusinessProfile, BusinessReview, city_from_address
-from . import engine
+from . import engine, snapshot
 from .models import AdCampaign, DomainVerification, SearchIndex, SearchQuery, Wallet
 
 PAGE_SIZE = 10
@@ -433,6 +434,119 @@ def _sections(hits, make_url):
     return sections
 
 
+def _start_page():
+    """Suggestions and numbers shown before anything was searched."""
+    popular_rows = (
+        SearchQuery.objects.exclude(query="")
+        .values("query")
+        .annotate(n=Count("id"))
+        .filter(n__gte=2)
+        .order_by("-n")[:8]
+    )
+    popular_terms = [row["query"] for row in popular_rows]
+    for term in [
+        "Restaurant Berlin", "Handwerker", "Friseur", "Hotel",
+        "Python", "Datenschutz", "Kaffee", "Versicherung",
+    ]:
+        if len(popular_terms) >= 8:
+            break
+        if term.lower() not in {t.lower() for t in popular_terms}:
+            popular_terms.append(term)
+
+    new_rows = (
+        BusinessProfile.objects.filter(is_published=True)
+        .select_related("user")
+        .annotate(avg_rating=Avg("reviews__rating"), review_total=Count("reviews", distinct=True))
+        .order_by("-created_at")[:4]
+    )
+    new_businesses = [
+        {
+            "name": profile.business_name,
+            "url": reverse("present_profile", args=[profile.user.username]),
+            "category": profile.category or "Unternehmen",
+            "city": profile.city,
+            "rating_text": f"{profile.avg_rating:.1f}".replace(".", ",") if profile.avg_rating else "",
+            "today_hours": profile.today_hours(),
+            "open_now": profile.is_open_now(),
+        }
+        for profile in new_rows
+    ]
+
+    city_counter = Counter()
+    for profile in BusinessProfile.objects.filter(is_published=True).only("address"):
+        city = profile.city
+        if city:
+            city_counter[city] += 1
+    cities = [
+        {"name": city, "count": count, "url": "?" + urlencode({"q": city})}
+        for city, count in city_counter.most_common(8)
+    ]
+
+    top_rows = (
+        BusinessProfile.objects.filter(is_published=True)
+        .select_related("user")
+        .annotate(avg_rating=Avg("reviews__rating"), review_total=Count("reviews", distinct=True))
+        .order_by("-avg_rating", "-updated_at")[:6]
+    )
+    top_businesses = [
+        {
+            "name": profile.business_name,
+            "url": reverse("present_profile", args=[profile.user.username]),
+            "category": profile.category or "Unternehmen",
+            "city": profile.city,
+            "rating": round(profile.avg_rating, 1) if profile.avg_rating else 0,
+            "rating_text": f"{profile.avg_rating:.1f}".replace(".", ",") if profile.avg_rating else "",
+            "reviews": profile.review_total or 0,
+            "open_now": profile.is_open_now(),
+        }
+        for profile in top_rows
+    ]
+
+    category_rows = list(
+        BusinessProfile.objects.filter(is_published=True)
+        .exclude(category="")
+        .values("category")
+        .annotate(n=Count("id"))
+        .order_by("-n")[:8]
+    )
+    if not category_rows:
+        category_rows = list(
+            SearchIndex.objects.exclude(category="")
+            .values("category")
+            .annotate(n=Count("id"))
+            .order_by("-n")[:8]
+        )
+    top_categories = [
+        {
+            "name": row["category"],
+            "count": row["n"],
+            "url": "?" + urlencode({"q": row["category"]}),
+        }
+        for row in category_rows
+    ]
+
+    stats = {
+        "web": SearchIndex.objects.count(),
+        "businesses": BusinessProfile.objects.filter(is_published=True).count(),
+        "places": BusinessProfile.objects.filter(
+            is_published=True, latitude__isnull=False, longitude__isnull=False
+        ).count(),
+        "products": Product.objects.filter(is_active=True).count(),
+        "reviews": BusinessReview.objects.count(),
+        "categories": BusinessProfile.objects.filter(is_published=True)
+        .exclude(category="").values("category").distinct().count(),
+        "cities": len(city_counter),
+    }
+    return {
+        "popular_terms": popular_terms,
+        "new_businesses": new_businesses,
+        "cities": cities,
+        "top_businesses": top_businesses,
+        "top_categories": top_categories,
+        "stats": stats,
+    }
+
+
 def search_home(request):
     started = time.perf_counter()
 
@@ -515,14 +629,8 @@ def search_home(request):
     business_hit = None
     category_counter = Counter()
 
-    popular_terms = []
-    top_businesses = []
-    top_categories = []
-    new_businesses = []
-    cities = []
     recent_searches = []
     sections = []
-    stats = {}
 
     if query:
         hits = engine.collect_hits(query, user_lat, user_lng)
@@ -614,7 +722,8 @@ def search_home(request):
         if page < pages_total:
             next_url = make_url(page=page + 1)
 
-        ads = list(AdCampaign.objects.filter(is_active=True).order_by("?")[:4])
+        ads = snapshot.get("ads", 60, lambda: list(AdCampaign.objects.filter(is_active=True)))
+        ads = random.sample(ads, min(len(ads), 4))
         ad_index = 0
         for index, hit in enumerate(page_results):
             results.append(("hit", hit))
@@ -624,8 +733,9 @@ def search_home(request):
         if sections and ads and total >= 4:
             sections[0]["ad"] = ads[0]
             ad_index = 1
-        for ad in ads[:ad_index]:
-            AdCampaign.objects.filter(pk=ad.pk).update(impressions=F("impressions") + 1)
+        if ad_index:
+            shown = [ad.pk for ad in ads[:ad_index]]
+            AdCampaign.objects.filter(pk__in=shown).update(impressions=F("impressions") + 1)
 
         SearchQuery.objects.create(
             user=request.user if request.user.is_authenticated else None,
@@ -714,114 +824,13 @@ def search_home(request):
         maps_params["radius"] = f"{radius_km:g}"
     maps_url = reverse("maps_view") + "?" + urlencode(maps_params)
 
+    start_page = {} if query else snapshot.get("start", 120, _start_page, stale=1800)
     if not query:
-        popular_rows = (
-            SearchQuery.objects.exclude(query="")
-            .values("query")
-            .annotate(n=Count("id"))
-            .filter(n__gte=2)
-            .order_by("-n")[:8]
-        )
-        popular_terms = [row["query"] for row in popular_rows]
-        for term in [
-            "Restaurant Berlin", "Handwerker", "Friseur", "Hotel",
-            "Python", "Datenschutz", "Kaffee", "Versicherung",
-        ]:
-            if len(popular_terms) >= 8:
-                break
-            if term.lower() not in {t.lower() for t in popular_terms}:
-                popular_terms.append(term)
-
-        new_rows = (
-            BusinessProfile.objects.filter(is_published=True)
-            .select_related("user")
-            .annotate(avg_rating=Avg("reviews__rating"), review_total=Count("reviews", distinct=True))
-            .order_by("-created_at")[:4]
-        )
-        new_businesses = [
-            {
-                "name": profile.business_name,
-                "url": reverse("present_profile", args=[profile.user.username]),
-                "category": profile.category or "Unternehmen",
-                "city": profile.city,
-                "rating_text": f"{profile.avg_rating:.1f}".replace(".", ",") if profile.avg_rating else "",
-                "today_hours": profile.today_hours(),
-                "open_now": profile.is_open_now(),
-            }
-            for profile in new_rows
-        ]
-
-        city_counter = Counter()
-        for profile in BusinessProfile.objects.filter(is_published=True).only("address"):
-            city = profile.city
-            if city:
-                city_counter[city] += 1
-        cities = [
-            {"name": city, "count": count, "url": "?" + urlencode({"q": city})}
-            for city, count in city_counter.most_common(8)
-        ]
-
         if request.user.is_authenticated:
             recent_searches = list(
                 SearchQuery.objects.filter(user=request.user)
                 .values_list("query", flat=True)[:5]
             )
-
-        top_rows = (
-            BusinessProfile.objects.filter(is_published=True)
-            .select_related("user")
-            .annotate(avg_rating=Avg("reviews__rating"), review_total=Count("reviews", distinct=True))
-            .order_by("-avg_rating", "-updated_at")[:6]
-        )
-        top_businesses = [
-            {
-                "name": profile.business_name,
-                "url": reverse("present_profile", args=[profile.user.username]),
-                "category": profile.category or "Unternehmen",
-                "city": profile.city,
-                "rating": round(profile.avg_rating, 1) if profile.avg_rating else 0,
-                "rating_text": f"{profile.avg_rating:.1f}".replace(".", ",") if profile.avg_rating else "",
-                "reviews": profile.review_total or 0,
-                "open_now": profile.is_open_now(),
-            }
-            for profile in top_rows
-        ]
-
-        category_rows = list(
-            BusinessProfile.objects.filter(is_published=True)
-            .exclude(category="")
-            .values("category")
-            .annotate(n=Count("id"))
-            .order_by("-n")[:8]
-        )
-        if not category_rows:
-            category_rows = list(
-                SearchIndex.objects.exclude(category="")
-                .values("category")
-                .annotate(n=Count("id"))
-                .order_by("-n")[:8]
-            )
-        top_categories = [
-            {
-                "name": row["category"],
-                "count": row["n"],
-                "url": "?" + urlencode({"q": row["category"]}),
-            }
-            for row in category_rows
-        ]
-
-        stats = {
-            "web": SearchIndex.objects.count(),
-            "businesses": BusinessProfile.objects.filter(is_published=True).count(),
-            "places": BusinessProfile.objects.filter(
-                is_published=True, latitude__isnull=False, longitude__isnull=False
-            ).count(),
-            "products": Product.objects.filter(is_active=True).count(),
-            "reviews": BusinessReview.objects.count(),
-            "categories": BusinessProfile.objects.filter(is_published=True)
-            .exclude(category="").values("category").distinct().count(),
-            "cities": len(city_counter),
-        }
 
     query_time = f"{time.perf_counter() - started:.2f}".replace(".", ",")
 
@@ -856,8 +865,6 @@ def search_home(request):
         "radius_km": radius_km,
         "show_business_filters": active_type in ("all", "business", "place"),
         "map_user": {"lat": user_lat, "lng": user_lng} if user_lat is not None else None,
-        "new_businesses": new_businesses,
-        "cities": cities,
         "recent_searches": recent_searches,
         "answer": answer,
         "correction": correction,
@@ -865,10 +872,7 @@ def search_home(request):
         "map_points": map_points,
         "knowledge": knowledge,
         "maps_url": maps_url,
-        "popular_terms": popular_terms,
-        "top_businesses": top_businesses,
-        "top_categories": top_categories,
-        "stats": stats,
+        **start_page,
     })
 
 
@@ -1094,16 +1098,9 @@ def maps_view(request):
     if sort not in ("recommended", "rating", "distance", "name"):
         sort = "recommended"
 
-    rows = (
-        BusinessProfile.objects.filter(
-            is_published=True,
-            latitude__isnull=False,
-            longitude__isnull=False,
-        )
-        .select_related("user")
-        .prefetch_related("services")
-        .annotate(avg_rating=Avg("reviews__rating"), review_total=Count("reviews", distinct=True))
-        .order_by("business_name")[:500]
+    rows = sorted(
+        (p for p in engine.business_rows() if p.latitude is not None and p.longitude is not None),
+        key=lambda p: p.business_name.lower(),
     )
 
     businesses = []
@@ -1113,7 +1110,6 @@ def maps_view(request):
             category_counter[profile.category] += 1
         rating = profile.avg_rating or 0
         services = list(profile.services.all())
-        latest = profile.reviews.first()
         open_now = profile.is_open_now()
         businesses.append({
             "id": profile.pk,
@@ -1135,7 +1131,7 @@ def maps_view(request):
             "hours": profile.opening_hours,
             "today_hours": profile.today_hours(),
             "service_count": len(services),
-            "review_snippet": (latest.comment or "").strip()[:150] if latest else "",
+            "review_snippet": (profile.latest_comment or "").strip()[:150],
             "tags": [t.strip() for t in re.split(r"[,;]", profile.tags) if t.strip()] if profile.tags else [],
             "lat": profile.latitude,
             "lng": profile.longitude,

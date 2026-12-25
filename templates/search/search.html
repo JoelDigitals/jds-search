@@ -313,7 +313,7 @@ document.addEventListener('DOMContentLoaded', function () {
         timer=setTimeout(function(){
             fetch('/search/autocomplete/?q='+encodeURIComponent(q))
                 .then(function(r){return r.json();})
-                .then(function(d){items=(d.items&&d.items.length)?d.items:(d.suggestions||[]).map(function(t){return {text:t,type:'',meta:''};});idx=-1;renderBox();})
+                .then(function(d){if(input.value.trim()!==q)return;items=(d.items&&d.items.length)?d.items:(d.suggestions||[]).map(function(t){return {text:t,type:'',meta:''};});idx=-1;renderBox();})
                 .catch(hide);
         },180);
     });
