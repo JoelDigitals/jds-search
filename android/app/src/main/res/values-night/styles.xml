@@ -1,0 +1,8 @@
+<resources>
+    <color name="ground">#1C1C1E</color>
+    <color name="ink">#F5F5F7</color>
+    <style name="Maps" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#7FB0FF</item>
+        <item name="android:windowBackground">@color/ground</item>
+    </style>
+</resources>

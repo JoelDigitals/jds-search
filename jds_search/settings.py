@@ -40,6 +40,9 @@ WEB_SEARCH_CACHE_TTL = int(os.environ.get("WEB_SEARCH_CACHE_TTL", "21600"))
 GOOGLE_CSE_ID = os.environ.get("GOOGLE_CSE_ID", "").strip()
 INSIGHTS_SITE_KEY = os.environ.get("INSIGHTS_SITE_KEY", "").strip()
 GOOGLE_SITE_VERIFICATION = os.environ.get("GOOGLE_SITE_VERIFICATION", "").strip()
+# Timetables in Maps: address of a MOTIS server, e.g. https://api.transitous.org. Transitous is free for
+# open-source, non-commercial projects only; ask them first or run your own server. Empty: links to providers.
+TRANSIT_API_URL = os.environ.get("TRANSIT_API_URL", "").strip().rstrip("/")
 
 # Free hosted open-source models. A key is enough; JDAI tries them in this order,
 # then the server in AI_BASE_URL (a remote one is tried first).

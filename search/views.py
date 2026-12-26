@@ -1322,6 +1322,7 @@ def maps_view(request):
         "categories": categories,
         "initial_q": query,
         "initial_open": open_only,
+        "transit_url": settings.TRANSIT_API_URL,
         "initial": {
             "q": query,
             "cat": category,

@@ -47,6 +47,12 @@ class SnapshotTests(TestCase):
             BusinessReview.objects.create(profile=self.profile, author=self.user, rating=5, comment=text)
         self.assertContains(self.client.get("/search/maps/"), "Neueste")
 
+    def test_timetables_only_with_a_server(self):
+        with override_settings(TRANSIT_API_URL=""):
+            self.assertContains(self.client.get("/search/maps/"), 'data-transit=""')
+        with override_settings(TRANSIT_API_URL="https://motis.example"):
+            self.assertContains(self.client.get("/search/maps/"), 'data-transit="https://motis.example"')
+
     def test_shown_ads_are_counted(self):
         ad = AdCampaign.objects.create(
             advertiser=self.user, title="Fahrrad", description="B", target_url="https://a.de/", budget=5)
