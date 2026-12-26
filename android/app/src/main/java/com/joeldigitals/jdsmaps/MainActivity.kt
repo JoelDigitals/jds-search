@@ -207,6 +207,7 @@ class MainActivity : Activity() {
     private inner class Bridge {
         @JavascriptInterface fun speak(text: String) = runOnUiThread { speaker.speak(text.take(500)) }
         @JavascriptInterface fun hush() = runOnUiThread { speaker.hush() }
+        @JavascriptInterface fun duck(on: Boolean) = runOnUiThread { speaker.duck(on) }
         @JavascriptInterface fun navigation(on: Boolean) = runOnUiThread { bridgeNavigation(on) }
         @JavascriptInterface fun status(title: String, text: String) = runOnUiThread { if (navigating) startService(title.take(200), text.take(200)) }
         @JavascriptInterface fun share(title: String, link: String) = runOnUiThread {

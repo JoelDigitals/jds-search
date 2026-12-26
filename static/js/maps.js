@@ -500,7 +500,7 @@
       return '<button class="mp-option' + (i === chosen ? ' on' : '') + '" data-r="' + i + '"><b>' + time(r.time) + '</b><span>' + dist(r.length) + '</span><small>' + esc([r.via && 'über ' + r.via, 'Ankunft ' + clock(r.time)].concat(r.notes).filter(Boolean).join(' · ')) + '</small></button>';
     }).join('') + '<div class="mp-go"><button class="ios-btn ios-btn-blue" data-do="nav">' + svg('route') + 'Navigation starten</button><button class="ios-btn" data-do="shareroute">' + svg('share') + 'Teilen</button></div><div class="mp-voice" id="rVoice"></div>' +
       '<ol class="mp-steps">' + routes[chosen].steps.map(function (s, i) { return '<li><button data-s="' + i + '"><i>' + arrow(s.type) + '</i><span>' + esc(shown(s).what) + (shown(s).where ? '<small>' + esc(shown(s).where) + '</small>' : '') + '</span>' + (s.length ? '<small>' + dist(s.length) + '</small>' : '') + '</button></li>'; }).join('') + '</ol><p class="mp-text"><small>Ohne aktuelle Verkehrslage. Achte auf die Schilder vor Ort. Routen: Valhalla/FOSSGIS mit Daten von OpenStreetMap.</small></p>';
-    drawVoice();
+    drawVoice(); autoVoice();
   }
 
   /* --- directions in the words a passenger would use --- */
@@ -557,13 +557,15 @@
     return ['Jetzt geht es ' + text + ' so weiter.', 'Du bleibst jetzt ' + text + ' auf dieser Straße.', 'Und jetzt einfach ' + text + ' geradeaus.'][i % 3];
   }
 
-  /* --- voice: neural voice when it has been loaded, otherwise the best one of the device --- */
+  /* --- voice: neural voice as the standard, the best one of the device until it is loaded --- */
   var APP = window.JDSApp, voice = { on: false, busy: false, clips: {}, waiting: {}, count: 0 }, mute = store.get('jds-maps-mute', false), sound = null, playing = null, turnOf = 0;
+  var SAMPLE = 'In 300 Metern biegst du rechts ab, in die Dachauer Straße.', LOST = 'Kein Problem, ich suche dir einen neuen Weg.', THERE = 'Geschafft, du bist da.';
+  function canStore() { return !!(window.Worker && navigator.storage && navigator.storage.getDirectory); }
   function hasVoice() {
-    if (!window.Worker || !navigator.storage || !navigator.storage.getDirectory) return Promise.resolve(false);
+    if (!canStore()) return Promise.resolve(false);
     return navigator.storage.getDirectory().then(function (d) { return d.getDirectoryHandle('piper'); }).then(async function (d) { for await (var name of d.keys()) if (/thorsten-medium\.onnx$/.test(name)) return true; return false; }).catch(function () { return false; });
   }
-  hasVoice().then(function (there) { voice.on = there; drawVoice(); });
+  voice.known = hasVoice().then(function (there) { voice.on = there; drawVoice(); });
   function clip(text) {
     if (!voice.clips[text]) voice.clips[text] = new Promise(function (done, fail) {
       if (!voice.worker) {
@@ -578,6 +580,7 @@
       var id = ++voice.count; voice.waiting[id] = [done, fail]; voice.worker.postMessage({ id: id, text: text });
     }).then(function (data) { return audio().decodeAudioData(data); });
     voice.clips[text].catch(function () { delete voice.clips[text]; });
+    var kept = Object.keys(voice.clips); if (kept.length > 40) delete voice.clips[kept[0]];
     return voice.clips[text];
   }
   /* Must be called once from a click, browsers block sound otherwise. */
@@ -592,7 +595,9 @@
     var late = setTimeout(function () { if (turn === turnOf) { turn = -1; speakSystem(text); } }, patience || 2500);
     clip(text).then(function (buffer) {
       clearTimeout(late); if (turn !== turnOf) return;
-      playing = audio().createBufferSource(); playing.buffer = buffer; playing.connect(sound.destination); playing.start();
+      playing = audio().createBufferSource(); playing.buffer = buffer; playing.connect(sound.destination);
+      if (APP && APP.duck) { APP.duck(true); playing.onended = function () { if (turn === turnOf) APP.duck(false); }; }
+      playing.start();
     }, function () { clearTimeout(late); if (turn === turnOf) speakSystem(text); });
   }
   function speakSystem(text) {
@@ -604,16 +609,36 @@
   }
   function drawVoice() {
     var box = $('rVoice'); if (!box) return;
-    box.innerHTML = svg('sound') + '<div><b>Natürliche Stimme</b><small>' + (voice.on ? 'Ist geladen und spricht deine Ansagen.' : APP && !voice.ask ? 'Es spricht die beste Stimme deines Handys.' : voice.busy ? (voice.progress < 1 ? 'Wird geladen … ' + Math.round((voice.progress || 0) * 100) + ' %' : 'Wird vorbereitet …') : 'Klingt menschlicher als die Gerätestimme. Einmalig 63 MB.') + '</small></div>' +
-      (voice.busy ? '' : '<button class="mp-pill" data-do="voice">' + (voice.on || (APP && !voice.ask) ? 'Anhören' : 'Laden') + '</button>');
+    box.innerHTML = svg('sound') + '<div><b>Natürliche Stimme</b><small>' + (voice.on ? 'Spricht deine Ansagen.' : voice.busy ? (voice.progress < 1 ? 'Wird einmalig geladen … ' + Math.round((voice.progress || 0) * 100) + ' %' : 'Wird vorbereitet …') : voice.failed ? 'Konnte nicht geladen werden. Solange spricht dein Gerät.' : metered() ? 'Lädt im WLAN von selbst (63 MB). Solange spricht dein Gerät.' : 'Einmalig 63 MB. Solange spricht dein Gerät.') + '</small></div>' +
+      (voice.busy ? '' : '<button class="mp-pill" data-do="voice">' + (voice.on ? 'Anhören' : voice.failed ? 'Nochmal' : 'Laden') + '</button>');
+  }
+  function metered() { var c = navigator.connection; return !!c && (c.saveData || c.type === 'cellular'); }
+  function hello(r) { return 'Los geht es! Du bist in etwa ' + time(r.time).replace('Std.', r.time < 7200 ? 'Stunde und' : 'Stunden und').replace('Min.', 'Minuten') + ' da.'; }
+  /* The natural voice is the standard: it loads by itself with the first route, but not at the cost of mobile data. */
+  function autoVoice() {
+    voice.known.then(function () {
+      if (voice.on) {
+        /* What comes right after the start has no time to be prepared later. */
+        var first = !nav && routes[chosen], steps = first && first.steps;
+        if (first) prepareSpeech([hello(first)].concat([1, 2, 3].map(function (i) { return steps[i] && order(steps[i], steps[i + 1]); }), LOST, THERE));
+        return;
+      }
+      if (mute || voice.busy || voice.failed || metered() || !routes.length || !canStore()) return;
+      fetchVoice().catch(function () {});
+    });
+  }
+  function fetchVoice() {
+    voice.busy = true; voice.failed = false; voice.progress = 0; drawVoice();
+    /* Without room on the device the voice would be loaded again for every sentence. */
+    return clip(SAMPLE).then(hasVoice).then(function (there) { if (!there) throw Error('not stored'); voice.busy = false; voice.on = true; drawVoice(); if (nav) prepareSpeech([nav.go, nav.far, nav.near]); else autoVoice(); })
+      .catch(function () { voice.busy = false; voice.failed = true; drawVoice(); throw Error('voice'); });
   }
   function loadVoice() {
-    audio(); var sample = 'In 300 Metern biegst du rechts ab, in die Dachauer Straße.';
-    if (voice.on) { var before = mute; mute = false; speak(sample, 15000); mute = before; return; }
-    if (APP && !voice.ask) { voice.ask = true; hush(); speakSystem(sample); drawVoice(); return; }
-    voice.busy = true; voice.progress = 0; drawVoice();
-    clip(sample).then(function () { voice.busy = false; voice.on = true; drawVoice(); if (!nav) loadVoice(); }, function () { voice.busy = false; drawVoice(); toast('Die Stimme konnte nicht geladen werden. Es spricht die Stimme deines Geräts.'); });
+    audio();
+    if (voice.on) { var before = mute; mute = false; speak(SAMPLE, 15000); mute = before; return; }
+    fetchVoice().then(function () { if (!nav) loadVoice(); }, function () { toast('Die Stimme konnte nicht geladen werden. Es spricht die Stimme deines Geräts.'); });
   }
+  if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener('change', function () { drawVoice(); autoVoice(); });
 
   /* --- navigation: follows the position, speaks and finds a new route when leaving it --- */
   var nav = null;
@@ -645,7 +670,7 @@
     document.body.classList.add('mp-nav'); $('mpNav').hidden = false; $('mpBar').hidden = false;
     $('navArrow').innerHTML = svg('locate'); $('navText').textContent = 'Einen Moment noch'; $('navDist').textContent = 'Standort wird gesucht'; $('navThen').textContent = ''; $('navLeft').textContent = time(nav.route.time); $('navInfo').textContent = dist(nav.route.length);
     if (APP) APP.navigation(true);
-    drawMute(); audio(); speak('Los geht es! Du bist in etwa ' + time(nav.route.time).replace('Std.', nav.route.time < 7200 ? 'Stunde und' : 'Stunden und').replace('Min.', 'Minuten') + ' da.', 9000); keepAwake();
+    drawMute(); audio(); speak(hello(nav.route), 9000); autoVoice(); keepAwake();
     nav.watch = navigator.geolocation.watchPosition(moveTo, function (e) { if (nav && !nav.started) { stopNav(); toast(e.code === 1 ? 'Dein Standort ist nicht freigegeben. Du kannst ihn in den Einstellungen erlauben.' : 'Dein Standort wurde nicht gefunden.'); } }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 60000 });
   }
   function stopNav(arrived) {
@@ -702,7 +727,7 @@
     var status = dist(Math.ceil(away / 50) * .05) + ': ' + see.what + (see.where ? ', ' + see.where : '');
     if (APP && status !== nav.status) { nav.status = status; APP.status(status, 'Noch ' + time(left) + ', Ankunft ' + clock(left)); }
     $('navSpeed').hidden = trip.mode === 'foot'; $('navSpeed').firstChild.textContent = Math.round(nav.speed * 3.6);
-    if (total - nav.done < (trip.mode === 'car' ? 30 : 15)) { speak(next.type === 5 ? 'Du bist da. Dein Ziel ist auf der rechten Seite.' : next.type === 6 ? 'Du bist da. Dein Ziel ist auf der linken Seite.' : 'Geschafft, du bist da.'); stopNav(true); toast('Du hast dein Ziel erreicht.'); return; }
+    if (total - nav.done < (trip.mode === 'car' ? 30 : 15)) { speak(next.type === 5 ? 'Du bist da. Dein Ziel ist auf der rechten Seite.' : next.type === 6 ? 'Du bist da. Dein Ziel ist auf der linken Seite.' : THERE); stopNav(true); toast('Du hast dein Ziel erreicht.'); return; }
     /* The sentences of a step are fixed when it begins, so that the voice can prepare them. */
     var pace = prev.length * 1000 / Math.max(1, prev.time);
     if (nav.step !== i) {
@@ -718,7 +743,7 @@
   }
   function reroute(text) {
     if (nav.busy || Date.now() - (nav.asked || 0) < 10000) return;
-    nav.busy = true; nav.asked = Date.now(); $('navText').textContent = text + ' …'; $('navWhat').textContent = $('navThen').textContent = ''; if (nav.last && nav.off) speak('Kein Problem, ich suche dir einen neuen Weg.');
+    nav.busy = true; nav.asked = Date.now(); $('navText').textContent = text + ' …'; $('navWhat').textContent = $('navThen').textContent = ''; if (nav.last && nav.off) speak(LOST);
     var mine = nav, rest = nav.rest.slice(nav.passed || 0);
     askRoute([me].concat(rest)).then(function (found) {
       if (nav !== mine) return;
@@ -728,7 +753,7 @@
     }).catch(function () { if (nav === mine) { nav.busy = false; $('navText').textContent = 'Keine neue Route gefunden. Folge der blauen Linie.'; } });
   }
   function drawMute() { $('navMute').innerHTML = svg(mute ? 'mute' : 'sound'); $('navMute').setAttribute('aria-label', mute ? 'Ansagen einschalten' : 'Ansagen ausschalten'); }
-  $('navMute').onclick = function () { mute = !mute; store.set('jds-maps-mute', mute); if (mute) hush(); else audio(); drawMute(); };
+  $('navMute').onclick = function () { mute = !mute; store.set('jds-maps-mute', mute); if (mute) hush(); else { audio(); autoVoice(); } drawMute(); };
   $('navEnd').onclick = function () { stopNav(); };
   $('navCenter').onclick = function () { if (!nav) return; nav.follow = true; this.hidden = true; if (nav.last) map.setView(nav.last.at, 17); };
   map.on('dragstart', function () { if (nav) { nav.follow = false; $('navCenter').hidden = false; } });

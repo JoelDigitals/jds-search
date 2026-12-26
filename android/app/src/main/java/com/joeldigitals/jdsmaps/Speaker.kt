@@ -54,6 +54,9 @@ class Speaker(context: Context) {
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "direction")
     }
 
-    fun hush() { waiting = null; if (ready) tts.stop() }
+    /** Music gets quieter while the page itself speaks with the natural voice. */
+    fun duck(on: Boolean) { if (on) audio.requestAudioFocus(focus) else audio.abandonAudioFocusRequest(focus) }
+
+    fun hush() { waiting = null; if (ready) tts.stop(); duck(false) }
     fun close() = tts.shutdown()
 }
