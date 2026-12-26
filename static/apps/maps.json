@@ -1,0 +1,38 @@
+{
+ "id": "/search/maps/",
+ "name": "JDS Maps",
+ "short_name": "Maps",
+ "description": "Karte, Orte und Routen",
+ "lang": "de",
+ "start_url": "/search/maps/",
+ "scope": "/search/maps/",
+ "display": "standalone",
+ "background_color": "#ffffff",
+ "theme_color": "#0b57d0",
+ "icons": [
+  {
+   "src": "maps-192.png",
+   "sizes": "192x192",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "maps-192.png",
+   "sizes": "192x192",
+   "type": "image/png",
+   "purpose": "maskable"
+  },
+  {
+   "src": "maps-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "maps-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ]
+}

@@ -22,6 +22,11 @@ class Event(models.Model):
     end_time = models.DateTimeField()
     all_day = models.BooleanField(default=False)
     color = models.CharField(max_length=7, default="#4285f4")
+    repeat = models.CharField(max_length=10, blank=True, choices=[
+        ("", "Nie"), ("daily", "Täglich"), ("weekly", "Wöchentlich"), ("biweekly", "Alle zwei Wochen"),
+        ("monthly", "Monatlich"), ("yearly", "Jährlich"),
+    ])
+    repeat_until = models.DateField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

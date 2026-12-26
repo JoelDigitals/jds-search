@@ -42,7 +42,7 @@ def public_address(host, port):
     return sorted(found, key=lambda address: ":" in address)[0]
 
 
-def _request(url):
+def _request(url, agent):
     parts = urlsplit(url)
     host = parts.hostname or ""
     if parts.scheme not in ("http", "https") or not host or parts.port not in (None, 80, 443):
@@ -61,7 +61,7 @@ def _request(url):
     with pool:
         response = pool.urlopen(
             "GET", urllib3.util.parse_url(target).request_uri, redirect=False, preload_content=False,
-            headers={"Host": host, "User-Agent": AGENT, "Accept": "text/html,*/*;q=0.5",
+            headers={"Host": host, "User-Agent": agent, "Accept": "text/html,*/*;q=0.5",
                      "Accept-Language": "de,en;q=0.5", "Accept-Encoding": "gzip"},
         )
         seconds = time.monotonic() - start
@@ -76,10 +76,10 @@ def _request(url):
     return response.status, headers, body[:MAX_BYTES], seconds
 
 
-def fetch(url):
+def fetch(url, agent=AGENT):
     for hops in range(6):
         try:
-            status, headers, body, seconds = _request(url)
+            status, headers, body, seconds = _request(url, agent)
         except urllib3.exceptions.SSLError as exc:
             raise FetchError("Das HTTPS-Zertifikat ist ungültig.") from exc
         except (urllib3.exceptions.HTTPError, OSError, UnicodeError, ValueError) as exc:

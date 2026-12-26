@@ -1,6 +1,5 @@
 import difflib
 import math
-import random
 import re
 import time
 from collections import Counter
@@ -12,30 +11,47 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.db.models import Avg, Count, F, Q
+from django.core.cache import cache
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
 from core.news_data import NEWS_ARTICLES
 from core.seo import DEMO_PREFIX, FAQ, site_url
 from core.utils import clean_domain, client_ip, decimal_param, int_param
+from insights.fetch import FetchError, fetch
+from jdai import llm, prompts
+from jdai.views import _rate_limited
 from marketplace.models import Product
 from present.models import BusinessProfile, BusinessReview, city_from_address
-from . import engine, snapshot
+from . import ads as ad_tools
+from . import crawler, engine, metadata, snapshot
 from .models import AdCampaign, DomainVerification, SearchIndex, SearchQuery, Wallet
 
 PAGE_SIZE = 10
+LIVE_COUNT = 20  # web results per call of the search provider
+MAX_BATCHES = 3  # every call costs a credit there
+MAX_ADS = 2
 TYPE_LABELS = [
     ("all", "Alle"),
+    ("images", "Bilder"),
+    ("video", "Videos"),
+    ("short", "Kurze Videos"),
+    ("product", "Produkte"),
+    ("news", "News"),
+    ("web", "Web"),
+    ("forum", "Foren"),
     ("business", "Unternehmen"),
     ("place", "Orte"),
-    ("product", "Produkte"),
-    ("web", "Web"),
-    ("news", "News"),
 ]
+
+
+MORE_TABS = ("product", "forum", "business", "place")  # behind "Mehr"
 
 
 def normalize_words(query):
@@ -315,7 +331,9 @@ def matches_type(hit, active_type):
         return True
     if active_type == "place":
         return hit["type"] == "business" and hit.get("has_location")
-    return hit["type"] == active_type
+    if active_type in ("video", "short"):
+        return bool(hit.get("video")) and hit["video"]["short"] == (active_type == "short")
+    return hit["type"] == active_type or hit.get("special") == active_type
 
 
 def build_ai_answer(query, hits, business_hit):
@@ -412,7 +430,7 @@ def _breadcrumb(url):
     return parts.netloc.removeprefix("www."), " › ".join(part[:40] for part in path[:3])
 
 
-SECTIONS = [("business", "Unternehmen", 3), ("web", "Web", 8), ("product", "Produkte", 4), ("news", "News", 3)]
+SECTIONS = [("business", "Unternehmen", 3), ("web", "Web", PAGE_SIZE), ("product", "Produkte", 4), ("news", "News", 3)]
 
 
 def _sections(hits, make_url):
@@ -632,8 +650,22 @@ def search_home(request):
     recent_searches = []
     sections = []
 
+    images = []
+    ads = []
+    more_images_url = ai_context = ""
     if query:
-        hits = engine.collect_hits(query, user_lat, user_lng)
+        # The overview: best hits of every type on page 1, further web hits on the next pages.
+        overview = active_type == "all" and sort == "relevance"
+        endless = sort == "relevance" and active_type in ("all", "web", "images")
+        batches = 1
+        if endless:
+            page = max(page, 1)
+            needed = page if active_type == "images" else (page - 1) * PAGE_SIZE // LIVE_COUNT + 1
+            batches = min(needed, MAX_BATCHES)
+        hits = engine.collect_hits(
+            query, user_lat, user_lng, batches=batches,
+            special=active_type if active_type in engine.SPECIAL_SITES else "",
+        )
 
         category_counter = Counter(hit["category"] for hit in hits if hit.get("category"))
 
@@ -662,6 +694,11 @@ def search_home(request):
             "web": sum(1 for h in hits if h["type"] == "web"),
             "news": sum(1 for h in hits if h["type"] == "news"),
         }
+        images = engine.collect_images(sorted(hits, key=lambda h: h["score"], reverse=True))
+        counts["images"] = len(images)
+        live_count = sum(1 for h in hits if h.get("provider"))
+        # Another call to the provider is worth trying as long as the last one found something.
+        more_live = endless and batches < MAX_BATCHES and live_count > (batches - 1) * LIVE_COUNT
 
         filtered = [h for h in hits if matches_type(h, active_type)]
 
@@ -679,18 +716,27 @@ def search_home(request):
         for hit in filtered:
             if hit["type"] == "web":
                 hit["site"], hit["crumb"] = _breadcrumb(hit["url"])
+                hit["site"] = hit.get("site_name") or hit["site"]
 
         total = len(filtered)
-        # The overview shows the best hits of every type; the tabs hold the complete lists.
-        if active_type == "all" and sort == "relevance":
-            sections = _sections(filtered, make_url)
-        pages_total = math.ceil(total / PAGE_SIZE) if total and not sections else 0
-        if pages_total:
-            page = min(max(page, 1), pages_total)
-        else:
+        listed = [h for h in filtered if h["type"] == "web"] if overview else filtered
+        pages_total = math.ceil(len(listed) / PAGE_SIZE)
+        page = min(max(page, 1), pages_total) if pages_total and active_type != "images" else max(page, 1)
+        if active_type == "images":
+            total = len(images)
+            page = batches
+            pages_total = 0
+            if more_live:
+                more_images_url = make_url(page=page + 1)
+        elif overview and (page == 1 or not listed):
             page = 1
+            sections = _sections(filtered, make_url)
         start = (page - 1) * PAGE_SIZE
-        page_results = [] if sections else filtered[start:start + PAGE_SIZE]
+        page_results = [] if sections else listed[start:start + PAGE_SIZE]
+        if active_type == "short":
+            page_results.sort(key=lambda hit: not hit["video"]["thumb"])  # those with a picture first
+        if more_live and pages_total:
+            pages_total += LIVE_COUNT // PAGE_SIZE
 
         if pages_total > 1:
             window_start = max(1, page - 2)
@@ -722,20 +768,12 @@ def search_home(request):
         if page < pages_total:
             next_url = make_url(page=page + 1)
 
-        ads = snapshot.get("ads", 60, lambda: list(AdCampaign.objects.filter(is_active=True)))
-        ads = random.sample(ads, min(len(ads), 4))
-        ad_index = 0
-        for index, hit in enumerate(page_results):
-            results.append(("hit", hit))
-            if (index + 1) % 4 == 0 and ad_index < len(ads):
-                results.append(("ad", ads[ad_index]))
-                ad_index += 1
-        if sections and ads and total >= 4:
-            sections[0]["ad"] = ads[0]
-            ad_index = 1
-        if ad_index:
-            shown = [ad.pk for ad in ads[:ad_index]]
-            AdCampaign.objects.filter(pk__in=shown).update(impressions=F("impressions") + 1)
+        results = page_results
+        if hits and active_type != "images":
+            running = snapshot.get("ads", 60, lambda: list(AdCampaign.objects.filter(is_active=True)))
+            ads = ad_tools.pick(running, query, MAX_ADS)
+            if ads:
+                AdCampaign.objects.filter(pk__in=[ad.pk for ad in ads]).update(impressions=F("impressions") + 1)
 
         SearchQuery.objects.create(
             user=request.user if request.user.is_authenticated else None,
@@ -753,7 +791,9 @@ def search_home(request):
         if business_hit and business_hit["score"] < 25:
             business_hit = None
         knowledge = business_hit
-        answer = engine.build_ai_answer(query, hits, business_hit, business_candidates)
+        if active_type == "all" and page == 1:
+            answer = engine.build_ai_answer(query, hits, business_hit, business_candidates) or {"text": ""}
+            ai_context = prompts.pack_search(query, sorted(hits, key=lambda h: h["score"], reverse=True)[:8])
         related_searches = engine.build_related_searches(query, category_counter)
 
         correction = engine.find_correction(query)
@@ -784,9 +824,11 @@ def search_home(request):
             "count": counts.get(key, 0),
             "url": make_url(type="" if key == "all" else key),
             "active": active_type == key,
+            "more": key in MORE_TABS,
         }
         for key, label in TYPE_LABELS
     ]
+    more_label = next((tab["label"] for tab in tabs if tab["more"] and tab["active"]), "")
 
     for name, count in category_counter.most_common(10):
         categories.append({
@@ -839,6 +881,12 @@ def search_home(request):
         "google_cse_id": settings.GOOGLE_CSE_ID,
         "results": results,
         "sections": sections,
+        "ads": ads,
+        "images": images,
+        "images_url": make_url(type="images"),
+        "strip_after": min(3, sum(1 for hit in results if hit["type"] == "web") or 3),
+        "more_images_url": more_images_url,
+        "ai_context": ai_context,
         "total": total,
         "counts": counts,
         "page": page,
@@ -848,6 +896,7 @@ def search_home(request):
         "next_url": next_url,
         "query_time": query_time,
         "tabs": tabs,
+        "more_label": more_label,
         "categories": categories,
         "cat_all_url": cat_all_url,
         "active_cat": active_cat,
@@ -959,8 +1008,31 @@ def verify_check(request, pk):
         dv.status = "verified"
         dv.verified_at = timezone.now()
         dv.save()
+        _read_website(dv)
 
-    return render(request, "search/verify_detail.html", {"verification": dv, "check_result": verified})
+    pages = SearchIndex.objects.filter(domain__in=[dv.domain, f"www.{dv.domain}"]).defer("content")
+    return render(request, "search/verify_detail.html", {
+        "verification": dv, "check_result": verified, "pages": pages[:25] if dv.status == "verified" else [],
+    })
+
+
+def _read_website(verification):
+    """Starts reading the website, at most every ten minutes."""
+    if cache.add(f"search:crawl:{verification.pk}", 1, 600):
+        crawler.crawl_later(verification.domain)
+        return True
+    return False
+
+
+@login_required
+@require_POST
+def verify_read(request, pk):
+    dv = get_object_or_404(DomainVerification, pk=pk, owner=request.user, status="verified")
+    if _read_website(dv):
+        messages.success(request, "Deine Website wird eingelesen. Das dauert etwa eine Minute.")
+    else:
+        messages.info(request, "Deine Website wurde gerade erst eingelesen. Bitte warte zehn Minuten.")
+    return redirect("verify_check", pk=dv.pk)
 
 
 # === ADMIN (paginated) ===
@@ -1011,35 +1083,146 @@ def ads_home(request):
     return render(request, "search/ads.html", {"campaigns": campaigns, "wallet": wallet})
 
 
+def _ad_fields(request):
+    """(cleaned fields, error message)"""
+    def day(name):
+        try:
+            return parse_date(request.POST.get(name, ""))
+        except ValueError:
+            return None
+
+    data = {
+        "title": request.POST.get("title", "").strip()[:200],
+        "description": request.POST.get("description", "").strip()[:500],
+        "target_url": request.POST.get("target_url", "").strip(),
+        "keywords": ad_tools.clean_keywords(request.POST.get("keywords")),
+        "negative_keywords": ad_tools.clean_keywords(request.POST.get("negative_keywords")),
+        "starts_on": day("starts_on"),
+        "ends_on": day("ends_on"),
+    }
+    error = ""
+    if not data["title"]:
+        error = "Bitte gib einen Titel ein."
+    elif not data["target_url"].startswith(("https://", "http://")) or len(data["target_url"]) > 200:
+        error = "Die Ziel-URL muss mit https:// beginnen und darf höchstens 200 Zeichen haben."
+    elif data["starts_on"] and data["ends_on"] and data["ends_on"] < data["starts_on"]:
+        error = "Das Ende liegt vor dem Start."
+    site = request.session.get("ad_site") or {}
+    if site.get("url") == data["target_url"]:
+        data["site_text"] = site["text"]
+    return data, error
+
+
 @login_required
 def ads_create(request):
     wallet = Wallet.objects.get_or_create(user=request.user)[0]
     error = ""
     if request.method == "POST":
+        data, error = _ad_fields(request)
         budget = decimal_param(request.POST.get("budget"))
         cpc = decimal_param(request.POST.get("cost_per_click", "0.10"))
-        title = request.POST.get("title", "").strip()[:200]
-        target_url = request.POST.get("target_url", "").strip()
-        if not title:
-            error = "Bitte gib einen Titel ein."
-        elif not target_url.startswith(("https://", "http://")) or len(target_url) > 200:
-            error = "Die Ziel-URL muss mit https:// beginnen und darf höchstens 200 Zeichen haben."
+        if error:
+            pass
         elif budget is None or cpc is None or budget < 1 or cpc < Decimal("0.01") or cpc > budget:
             error = "Bitte prüfe Budget und Kosten pro Klick."
         elif not wallet.charge(budget):
             error = "Dein Guthaben reicht nicht aus. Bitte lade zuerst auf."
         else:
-            AdCampaign.objects.create(
-                advertiser=request.user,
-                title=title,
-                description=request.POST.get("description", "").strip()[:500],
-                target_url=target_url,
-                budget=budget,
-                cost_per_click=cpc,
-            )
-            messages.success(request, f"Die Kampagne „{title}“ läuft.")
+            AdCampaign.objects.create(advertiser=request.user, budget=budget, cost_per_click=cpc, **data)
+            messages.success(request, f"Die Kampagne „{data['title']}“ läuft.")
             return redirect("ads_home")
     return render(request, "search/ads_form.html", {"wallet": wallet, "error": error, "form": request.POST})
+
+
+def _change_budget(ad, budget, cpc):
+    """Moves the difference between wallet and campaign. Returns an error message or ""."""
+    if budget is None or cpc is None or not Decimal("0.01") <= cpc <= budget:
+        return "Bitte prüfe Budget und Kosten pro Klick."
+    budget, cpc = budget.quantize(Decimal("0.01")), cpc.quantize(Decimal("0.01"))
+    with transaction.atomic():
+        # Locked, so that clicks and other changes at the same moment are not lost.
+        current = AdCampaign.objects.select_for_update().get(pk=ad.pk)
+        wallet = Wallet.objects.select_for_update().get_or_create(user=ad.advertiser)[0]
+        if budget < current.spent:
+            return f"Davon sind schon {current.spent} € ausgegeben. Das Budget kann nicht kleiner sein."
+        difference = budget - current.budget
+        if difference > wallet.balance:
+            return "Dein Guthaben reicht für das höhere Budget nicht aus. Bitte lade zuerst auf."
+        wallet.balance -= difference
+        wallet.save(update_fields=["balance"])
+        # A campaign that stopped because its budget was used up goes on.
+        exhausted = current.remaining_budget() < current.cost_per_click
+        ad.budget, ad.cost_per_click, ad.spent = budget, cpc, current.spent
+        ad.is_active = current.is_active or (exhausted and budget - current.spent >= cpc)
+        ad.save(update_fields=["budget", "cost_per_click", "is_active"])
+    return ""
+
+
+@login_required
+def ads_edit(request, pk):
+    ad = get_object_or_404(AdCampaign, pk=pk, advertiser=request.user)
+    error, form = "", ad
+    if request.method == "POST":
+        data, error = _ad_fields(request)
+        error = error or _change_budget(
+            ad, decimal_param(request.POST.get("budget")), decimal_param(request.POST.get("cost_per_click")))
+        if error:
+            form = request.POST
+        else:
+            if data["target_url"] != ad.target_url:
+                data.setdefault("site_text", "")
+            for key, value in data.items():
+                setattr(ad, key, value)
+            ad.save(update_fields=list(data))
+            messages.success(request, "Gespeichert.")
+            return redirect("ads_home")
+    wallet = Wallet.objects.get_or_create(user=request.user)[0]
+    return render(request, "search/ads_form.html", {"ad": ad, "wallet": wallet, "error": error, "form": form})
+
+
+@login_required
+@require_POST
+def ads_toggle(request, pk):
+    ad = get_object_or_404(AdCampaign, pk=pk, advertiser=request.user)
+    if not ad.is_active and ad.remaining_budget() < ad.cost_per_click:
+        messages.error(request, "Das Budget dieser Kampagne ist aufgebraucht.")
+    else:
+        ad.is_active = not ad.is_active
+        ad.save(update_fields=["is_active"])
+    return redirect("ads_home")
+
+
+@login_required
+@require_POST
+def ads_suggest(request):
+    """Reads the target page and lets the AI write the ad and its keywords."""
+    def answer(status=200, **data):
+        return JsonResponse(data, status=status, json_dumps_params={"ensure_ascii": False})
+
+    url, hint = request.POST.get("url", "").strip(), request.POST.get("hint", "").strip()[:500]
+    if not url.startswith(("https://", "http://")):
+        return answer(400, error="Bitte gib zuerst die Ziel-URL mit https:// ein.")
+    if _rate_limited(request):
+        return answer(429, error="Zu viele Anfragen. Bitte versuche es später noch einmal.")
+    try:
+        page = fetch(url, crawler.AGENT)
+    except FetchError as exc:
+        return answer(400, error=str(exc))
+    if page.status != 200 or not page.is_html:
+        return answer(400, error="Unter dieser Adresse wurde keine Website gefunden.")
+    data = metadata.read(page)
+    text = metadata.summary(data)
+    request.session["ad_site"] = {"url": url, "text": text}
+    result, note = None, ""
+    try:
+        result = ad_tools.parse_suggestion("".join(
+            llm.stream_chat(prompts.ad_messages(text, hint), max_tokens=900, temperature=0.4)))
+    except llm.AIError as exc:
+        note = str(exc)
+    if not result:
+        result = ad_tools.suggestion_from(data)
+        note = f"{note} Die Felder kommen deshalb direkt aus den Metadaten deiner Website.".strip()
+    return answer(**result, note=note, image=data["meta"].get("image", ""))
 
 
 @login_required
@@ -1066,10 +1249,9 @@ def ad_click(request, ad_id):
         ad.is_active = False
         ad.save()
         return redirect(ad.target_url)
-    ad.clicks = F("clicks") + 1
-    ad.save(update_fields=["clicks"])
+    AdCampaign.objects.filter(pk=ad.pk).update(clicks=F("clicks") + 1, spent=F("spent") + ad.cost_per_click)
     ad.refresh_from_db()
-    if ad.remaining_budget() <= 0:
+    if ad.remaining_budget() < ad.cost_per_click:
         ad.is_active = False
         ad.save(update_fields=["is_active"])
     return HttpResponseRedirect(ad.target_url)
@@ -1086,13 +1268,6 @@ def maps_view(request):
         min_rating = 0
     if min_rating not in (0, 3, 4, 4.5):
         min_rating = 0
-
-    try:
-        radius_km = float(request.GET.get("radius", "0") or 0)
-    except (TypeError, ValueError):
-        radius_km = 0
-    if radius_km not in (0, 5, 10, 25, 50):
-        radius_km = 0
 
     sort = request.GET.get("sort", "recommended")
     if sort not in ("recommended", "rating", "distance", "name"):
@@ -1135,14 +1310,6 @@ def maps_view(request):
             "tags": [t.strip() for t in re.split(r"[,;]", profile.tags) if t.strip()] if profile.tags else [],
             "lat": profile.latitude,
             "lng": profile.longitude,
-            "route_url": (
-                "https://www.google.com/maps/dir/?api=1&destination="
-                f"{profile.latitude},{profile.longitude}"
-            ),
-            "map_url": (
-                f"https://www.openstreetmap.org/?mlat={profile.latitude}"
-                f"&mlon={profile.longitude}#map=16/{profile.latitude}/{profile.longitude}"
-            ),
         })
 
     categories = [
@@ -1158,9 +1325,11 @@ def maps_view(request):
         "initial": {
             "q": query,
             "cat": category,
+            "to": request.GET.get("to", ""),
+            "at": request.GET.get("at", ""),
+            "name": request.GET.get("name", "")[:200],
             "open": open_only,
             "rating": min_rating,
-            "radius": radius_km,
             "sort": sort,
         },
     })

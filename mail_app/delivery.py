@@ -1,9 +1,14 @@
 """Sending and receiving mail for JDS addresses."""
+import hashlib
 import logging
 
+import requests
+from bs4 import BeautifulSoup
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.core.mail import send_mail
+from django.utils import timezone
 
 from .models import Email, UserEmail
 
@@ -31,14 +36,79 @@ def user_for(address):
     return user
 
 
-def receive(sender, recipient, subject, body):
+def receive(sender, recipient, subject, body, folder="inbox"):
     user = user_for(recipient)
     if user is None:
         return None
     return Email.objects.create(
         user=user, sender=sender[:254], recipient=recipient, subject=(subject or "Kein Betreff")[:500],
-        body=body, folder="inbox",
+        body=body, folder=folder,
     )
+
+
+def _addresses(value):
+    """Addresses in the format of mailparser: {"value": [{"address": ...}]}, or a list of them."""
+    items = value if isinstance(value, list) else [value]
+    found = []
+    for item in items:
+        if isinstance(item, str):
+            found.append(item)
+        elif isinstance(item, dict):
+            found += [entry.get("address") or "" for entry in item.get("value") or [] if isinstance(entry, dict)]
+    return [address.strip().lower() for address in found if address]
+
+
+def plain_text(html):
+    soup = BeautifulSoup(html or "", "html.parser")
+    for tag in soup(["script", "style", "head", "title"]):
+        tag.decompose()
+    lines = (" ".join(line.split()) for line in soup.get_text("\n").splitlines())
+    return "\n".join(line for line in lines if line)
+
+
+def receive_parsed(data):
+    """A mail as Forward Email posts it. Returns the number of delivered copies."""
+    sender = next(iter(_addresses(data.get("from"))), "")
+    recipients = dict.fromkeys(_addresses(data.get("recipients")) or _addresses(data.get("to")))
+    text = str(data.get("text") or "").strip() or plain_text(str(data.get("html") or ""))
+    dmarc = data.get("dmarc")
+    status = dmarc.get("status") if isinstance(dmarc, dict) else None
+    # The sender address is forged.
+    folder = "spam" if isinstance(status, dict) and status.get("result") == "fail" else "inbox"
+    count = 0
+    for recipient in recipients:
+        message_id = data.get("messageId")
+        key = "mail:seen:" + hashlib.sha256(f"{message_id} {recipient}".encode()).hexdigest()
+        # The provider repeats a delivery if the answer took too long.
+        if message_id and cache.get(key):
+            continue
+        if receive(sender, recipient, str(data.get("subject") or ""), text, folder):
+            cache.set(key, 1, 2 * 86400)
+            count += 1
+    return count
+
+
+def can_send_outside():
+    return bool(settings.RESEND_API_KEY or settings.EMAIL_HOST_USER)
+
+
+def _limit_reached(user):
+    """Keeps a single account from using the domain for spam."""
+    key = f"mail:sent:{user.pk}:{timezone.localdate()}"
+    cache.add(key, 0, 86400)
+    return cache.incr(key) > settings.MAIL_DAILY_LIMIT
+
+
+def _send_outside(sender, recipient, subject, body):
+    if settings.RESEND_API_KEY:
+        response = requests.post(
+            "https://api.resend.com/emails", timeout=15,
+            headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}"},
+            json={"from": sender, "to": [recipient], "subject": subject, "text": body or " "},
+        )
+        response.raise_for_status()
+    else:
+        send_mail(subject, body, sender, [recipient])
 
 
 def send(user, recipient, subject, body):
@@ -50,13 +120,16 @@ def send(user, recipient, subject, body):
     if recipient.lower().endswith(DOMAIN):
         if receive(sender, recipient, subject, body) is None:
             problem = f"Die Adresse {recipient} gibt es bei JDS nicht."
-    elif not settings.DEBUG and not settings.EMAIL_HOST_USER:
+    elif not can_send_outside():
         problem = "Der Versand an externe Adressen ist noch nicht eingerichtet."
+    elif _limit_reached(user):
+        problem = f"Du hast heute schon {settings.MAIL_DAILY_LIMIT} Mails nach außen gesendet."
     else:
         try:
-            send_mail(subject, body, sender, [recipient])
-        except Exception:
-            logger.exception("SMTP delivery failed")
+            _send_outside(sender, recipient, subject, body)
+        except Exception as exc:
+            answer = getattr(exc, "response", None)
+            logger.error("Mail delivery failed: %s %s", type(exc).__name__, answer.text[:300] if answer is not None else exc)
             problem = "Der Versand über den Mailserver ist fehlgeschlagen."
 
     mail = Email.objects.create(

@@ -8,6 +8,6 @@
         <div class="ios-input-group"><label for="mb">Nachricht</label><textarea id="mb" name="body" class="ios-input" rows="12" placeholder="Schreib deine Nachricht oder nur Stichpunkte für JDAI">{{ form.body }}</textarea>
             <div class="assist-row"><button type="button" class="ios-btn ios-btn-sm" data-assist="mail" data-from="#mb"><svg class="ic"><use href="#i-ai"/></svg>Mit JDAI ausformulieren</button><span class="assist-info"></span></div></div>
         <div class="form-foot"><button name="action" value="send" class="ios-btn ios-btn-blue">Senden</button><button name="action" value="draft" class="ios-btn" formnovalidate>Entwurf speichern</button><a href="{% url 'mail_home' %}" class="ios-btn">Abbrechen</a></div>
-        {% if dev_mode %}<p class="hint">Entwicklungsmodus: Nachrichten an @jds-search.de werden zugestellt, externe erscheinen nur in der Server-Konsole.</p>{% endif %}
+        {% if not outside %}<p class="hint">Im Moment kommen nur Nachrichten an @jds-search.de an. Andere Adressen gehen erst, wenn der Betreiber den Versand eingerichtet hat.</p>{% endif %}
     </form></div>
 </div>{% endblock %}

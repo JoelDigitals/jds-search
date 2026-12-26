@@ -48,6 +48,19 @@ def jds_domain(request):
     }
 
 
+# Parts of JDS that can be installed as an app of their own: static/apps/<key>.json
+WEB_APPS = {
+    "/search/maps/": ("maps", "Maps"), "/planner/": ("calendar", "Kalender"), "/mail/": ("mail", "Mail"),
+    "/notes/": ("notes", "Notizen"), "/jdai/": ("jdai", "JDAI"),
+}
+
+
+def web_app(request):
+    key, name = next((app for prefix, app in WEB_APPS.items() if request.path.startswith(prefix)), ("", "JDS"))
+    icon = f"apps/{key}-192.png" if key else "icon-192.png"
+    return {"web_app": {"name": name, "manifest": f"apps/{key}.json" if key else "manifest.json", "icon": icon}}
+
+
 def seo(request):
     from core.seo import is_indexable, site_url
 

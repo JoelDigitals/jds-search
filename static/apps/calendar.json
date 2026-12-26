@@ -1,0 +1,38 @@
+{
+ "id": "/planner/",
+ "name": "JDS Kalender",
+ "short_name": "Kalender",
+ "description": "Termine und Kalender",
+ "lang": "de",
+ "start_url": "/planner/",
+ "scope": "/planner/",
+ "display": "standalone",
+ "background_color": "#ffffff",
+ "theme_color": "#0b57d0",
+ "icons": [
+  {
+   "src": "calendar-192.png",
+   "sizes": "192x192",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "calendar-192.png",
+   "sizes": "192x192",
+   "type": "image/png",
+   "purpose": "maskable"
+  },
+  {
+   "src": "calendar-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "calendar-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ]
+}

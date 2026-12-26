@@ -1,23 +1,50 @@
-{% extends "base.html" %}{% block title %}Neue Anzeige – JDS Ads{% endblock %}{% block content %}
+{% extends "base.html" %}{% block title %}{% if ad %}Anzeige bearbeiten{% else %}Neue Anzeige{% endif %} – JDS Ads{% endblock %}{% block content %}
 <div class="ios-form-page">
-    <h2>Neue Anzeige</h2>
-
-    {% if error %}<div style="background:rgba(255,59,48,0.08);color:var(--ios-red);padding:10px;border-radius:10px;margin-bottom:14px;font-size:13px;">{{ error }}</div>{% endif %}
-
-    <div style="background:var(--ios-bg);border-radius:var(--ios-radius);padding:14px 18px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;">
-        <span style="font-size:14px;color:var(--ios-text2);">Dein Guthaben (<a href="{% url 'wallet_topup' %}">aufladen</a>)</span>
-        <span style="font-size:22px;font-weight:700;color:var(--ios-green);">{{ wallet.balance|floatformat:2 }} &euro;</span>
-    </div>
-
-    <div class="ios-card"><form method="POST">{% csrf_token %}
-        <div class="ios-input-group"><label>Titel der Anzeige</label><input type="text" name="title" class="ios-input" value="{{ form.title }}" maxlength="200" placeholder="z.B. JDS Marketplace – Jetzt verkaufen!" required></div>
-        <div class="ios-input-group"><label>Beschreibung</label><textarea name="description" class="ios-input" rows="3" placeholder="Kurze Beschreibung" maxlength="500" required>{{ form.description }}</textarea></div>
-        <div class="ios-input-group"><label>Ziel-URL</label><input type="url" name="target_url" class="ios-input" value="{{ form.target_url }}" maxlength="200" placeholder="https://..." required></div>
+    <h2>{% if ad %}Anzeige bearbeiten{% else %}Neue Anzeige{% endif %}</h2>
+    {% if error %}<div class="alert bad">{{ error }}</div>{% endif %}
+    <div class="ios-card list-row"><div>Dein Guthaben (<a href="{% url 'wallet_topup' %}">aufladen</a>)</div><strong>{{ wallet.balance|floatformat:2 }} &euro;</strong></div>
+    <form method="POST" id="adForm">{% csrf_token %}
+    <div class="ios-card"><div class="ios-card-h">1. Deine Website</div>
+        <div class="ios-input-group"><label for="au">Ziel-URL</label><input type="url" id="au" name="target_url" class="ios-input" value="{{ form.target_url }}" maxlength="200" placeholder="https://..." required></div>
+        <div class="ios-input-group"><label for="ah">Was willst du bewerben? (optional)</label><input id="ah" class="ios-input" maxlength="500" placeholder="z.B. Pizza-Lieferung in Berlin-Mitte"></div>
+        <button type="button" class="ios-btn ios-btn-blue" id="adAi"><svg class="ic"><use href="#i-ai"/></svg>Mit KI einrichten</button> <span class="assist-info" id="adInfo" role="status">JDAI liest die Metadaten deiner Website und füllt alles aus.</span></div>
+    <div class="ios-card"><div class="ios-card-h">2. Deine Anzeige</div>
+        <div class="ios-input-group"><label for="at">Titel</label><input id="at" name="title" class="ios-input" value="{{ form.title }}" maxlength="200" required></div>
+        <div class="ios-input-group"><label for="ad">Beschreibung</label><textarea id="ad" name="description" class="ios-input" rows="3" maxlength="500" required>{{ form.description }}</textarea></div>
+        <div class="ad-preview" aria-hidden="true"><small><b>Anzeige</b> · <span id="pu"></span></small><strong id="pt"></strong><p id="pd"></p></div></div>
+    <div class="ios-card"><div class="ios-card-h">3. Wann sie erscheint</div>
+        <div class="ios-input-group"><label for="ak">Keywords (eins pro Zeile, höchstens 50)</label><textarea id="ak" name="keywords" class="ios-input" rows="7" placeholder="pizza bestellen&#10;&quot;pizza berlin&quot;&#10;[pizza lieferdienst]">{{ form.keywords }}</textarea></div>
+        <ul class="ad-help"><li><code>pizza bestellen</code> passt auch zu Synonymen, Mehrzahl und Tippfehlern</li><li><code>"pizza berlin"</code> nur, wenn genau diese Wortgruppe vorkommt</li><li><code>[pizza berlin]</code> nur bei genau dieser Suche</li></ul>
+        <div class="ios-input-group"><label for="an">Ausschließen: nicht zeigen bei</label><textarea id="an" name="negative_keywords" class="ios-input" rows="3" placeholder="rezept&#10;gebraucht">{{ form.negative_keywords }}</textarea></div>
         <div class="ios-form-row">
-            <div class="ios-input-group ios-flex-1"><label>Budget (&euro;)</label><input type="number" name="budget" class="ios-input" value="5" step="0.01" min="1" required></div>
-            <div class="ios-input-group ios-flex-1"><label>Kosten pro Klick (&euro;)</label><input type="number" name="cost_per_click" class="ios-input" value="0.10" step="0.01" min="0.01" required></div>
+            <div class="ios-input-group ios-flex-1"><label for="as">Ab (optional)</label><input type="date" id="as" name="starts_on" class="ios-input" value="{% if ad and not error %}{{ form.starts_on|date:'Y-m-d' }}{% else %}{{ form.starts_on }}{% endif %}"></div>
+            <div class="ios-input-group ios-flex-1"><label for="ae">Bis (optional)</label><input type="date" id="ae" name="ends_on" class="ios-input" value="{% if ad and not error %}{{ form.ends_on|date:'Y-m-d' }}{% else %}{{ form.ends_on }}{% endif %}"></div></div></div>
+    <div class="ios-card"><div class="ios-card-h">4. Budget</div>
+        <div class="ios-form-row">
+            <div class="ios-input-group ios-flex-1"><label for="ab">Budget (&euro;)</label><input type="number" id="ab" name="budget" class="ios-input" value="{% if ad and not error %}{{ form.budget|stringformat:'.2f' }}{% else %}{{ form.budget|default:'5' }}{% endif %}" step="0.01" min="1" required></div>
+            <div class="ios-input-group ios-flex-1"><label for="ac">Kosten pro Klick (&euro;)</label><input type="number" id="ac" name="cost_per_click" class="ios-input" value="{% if ad and not error %}{{ form.cost_per_click|stringformat:'.2f' }}{% else %}{{ form.cost_per_click|default:'0.10' }}{% endif %}" step="0.01" min="0.01" required></div>
         </div>
-        <p style="font-size:13px;color:var(--ios-text3);margin-bottom:16px;">Bei 5,00 &euro; Budget und 0,10 &euro;/Klick = 50 Klicks. Danach pausiert die Kampagne.</p>
-        <button type="submit" class="ios-submit" style="width:auto;padding:12px 32px;">Mit Guthaben schalten</button>
-    </form></div>
-</div>{% endblock %}
+        <p class="auth-text">Du zahlst nur für Klicks. Oben steht die Anzeige, die am besten zur Suche passt; bei gleicher Passung die mit dem höheren Klickpreis.{% if ad %} Bisher ausgegeben: {{ ad.spent|floatformat:2 }} &euro;. Mehr Budget wird von deinem Guthaben abgebucht, weniger wird zurückgebucht.{% endif %}</p></div>
+    <div class="form-foot"><button class="ios-btn ios-btn-blue">{% if ad %}Speichern{% else %}Mit Guthaben schalten{% endif %}</button><a href="{% url 'ads_home' %}" class="ios-btn">Abbrechen</a></div>
+    </form>
+</div>{% endblock %}{% block extra_js %}<script>
+(function () {
+    function $(id) { return document.getElementById(id); }
+    var button = $('adAi'), info = $('adInfo');
+    function preview() { $('pu').textContent = $('au').value; $('pt').textContent = $('at').value || 'Titel'; $('pd').textContent = $('ad').value; }
+    ['au', 'at', 'ad'].forEach(function (id) { $(id).addEventListener('input', preview); }); preview();
+    button.onclick = function () {
+        var filled = $('at').value || $('ad').value || $('ak').value;
+        if (filled && !confirm('Titel, Beschreibung und Keywords ersetzen?')) return;
+        button.disabled = true; info.classList.remove('bad'); info.textContent = 'JDAI liest deine Website …';
+        var data = new FormData(); data.append('url', $('au').value); data.append('hint', $('ah').value);
+        fetch('{% url "ads_suggest" %}', { method: 'POST', body: data, headers: { 'X-CSRFToken': JDS.csrf() } })
+            .then(function (r) { return r.json(); }).then(function (d) {
+                if (d.error) { info.textContent = d.error; info.classList.add('bad'); return; }
+                $('at').value = d.title; $('ad').value = d.description; $('ak').value = d.keywords; $('an').value = d.negative_keywords;
+                info.textContent = d.note || 'Fertig. Bitte prüfe die Angaben vor dem Schalten.'; preview();
+            }).catch(function () { info.textContent = 'Das hat nicht geklappt. Bitte versuche es noch einmal.'; info.classList.add('bad'); })
+            .finally(function () { button.disabled = false; });
+    };
+})();
+</script>{% endblock %}

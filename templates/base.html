@@ -3,7 +3,7 @@
 <meta name="theme-color" content="#f2f2f7"><meta name="description" content="{% block description %}JDS: Suche, KI-Assistent, Karten, Mail, Kalender und Marktplatz an einem Ort.{% endblock %}">
 <title>{% block title %}JDS{% endblock %}</title>
 <script>(function(){var t=null;try{t=localStorage.getItem('jds-theme')}catch(e){}if(!t)t=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})()</script>
-<link rel="manifest" href="{% static 'manifest.json' %}"><link rel="icon" href="{% static 'icon-192.png' %}"><link rel="apple-touch-icon" href="{% static 'icon-192.png' %}">
+<link rel="manifest" href="{% static web_app.manifest %}"><link rel="icon" href="{% static web_app.icon %}"><link rel="apple-touch-icon" href="{% static web_app.icon %}"><meta name="apple-mobile-web-app-title" content="{{ web_app.name }}">
 <link rel="stylesheet" href="{% static 'css/style.css' %}">
 <script src="{% static 'js/jds.js' %}" defer></script>
 {% if google_site_verification %}<meta name="google-site-verification" content="{{ google_site_verification }}">{% endif %}
@@ -14,19 +14,20 @@
 {% block extra_head %}{% endblock %}
 </head><body data-csrf="{{ csrf_token }}">
 {% include "partials/icons.html" %}
-<header class="ios-topbar">
+<header class="ios-topbar {% block topbar_class %}{% endblock %}">
 <div class="ios-topbar-left">
 <a href="{% url 'landing' %}" class="ios-logo" aria-label="JDS Startseite"><span>J</span>DS</a>
-{% with p=request.path %}<nav class="top-nav" aria-label="Hauptnavigation">
+{% block topbar_nav %}{% with p=request.path %}<nav class="top-nav" aria-label="Hauptnavigation">
 <a href="{% url 'search_home' %}"{% if p == '/search/' %} class="on"{% endif %}>Suche</a>
 <a href="{% url 'jdai_home' %}"{% if p|slice:":6" == '/jdai/' %} class="on"{% endif %}>JDAI</a>
 <a href="{% url 'maps_view' %}"{% if p == '/search/maps/' %} class="on"{% endif %}>Maps</a>
 <a href="{% url 'marketplace_home' %}"{% if p|slice:":13" == '/marketplace/' %} class="on"{% endif %}>Markt</a>
 {% if user.is_authenticated %}<a href="{% url 'mail_home' %}"{% if p|slice:":6" == '/mail/' %} class="on"{% endif %}>Mail</a>
-<a href="{% url 'planner_home' %}"{% if p|slice:":9" == '/planner/' %} class="on"{% endif %}>Planer</a>
+<a href="{% url 'planner_home' %}"{% if p|slice:":9" == '/planner/' %} class="on"{% endif %}>Kalender</a>
 <a href="{% url 'notes_home' %}"{% if p|slice:":7" == '/notes/' %} class="on"{% endif %}>Notizen</a>{% endif %}
-</nav>{% endwith %}
+</nav>{% endwith %}{% endblock %}
 </div>
+{% block topbar_search %}{% endblock %}
 <div class="drop-wrap">
 <button class="ios-btn-apps" data-drop="appsDrop" aria-label="Alle Apps" title="Alle Apps"><svg class="ic"><use href="#i-grid"/></svg></button>
 <div class="ios-apps-drop" id="appsDrop">
@@ -34,7 +35,7 @@
 <a href="{% url 'jdai_home' %}" class="ios-app-item"><svg class="ic"><use href="#i-ai"/></svg>JDAI</a>
 <a href="{% url 'maps_view' %}" class="ios-app-item"><svg class="ic"><use href="#i-map"/></svg>Maps</a>
 <a href="{% url 'mail_home' %}" class="ios-app-item"><svg class="ic"><use href="#i-mail"/></svg>Mail</a>
-<a href="{% url 'planner_home' %}" class="ios-app-item"><svg class="ic"><use href="#i-calendar"/></svg>Planer</a>
+<a href="{% url 'planner_home' %}" class="ios-app-item"><svg class="ic"><use href="#i-calendar"/></svg>Kalender</a>
 <a href="{% url 'notes_home' %}" class="ios-app-item"><svg class="ic"><use href="#i-note"/></svg>Notizen</a>
 <a href="{% url 'marketplace_home' %}" class="ios-app-item"><svg class="ic"><use href="#i-cart"/></svg>Markt</a>
 <a href="{% url 'present_home' %}" class="ios-app-item"><svg class="ic"><use href="#i-store"/></svg>Present</a>
@@ -42,6 +43,7 @@
 <a href="{% url 'news' %}" class="ios-app-item"><svg class="ic"><use href="#i-news"/></svg>News</a>
 <a href="{% url 'insights_home' %}" class="ios-app-item"><svg class="ic"><use href="#i-chart"/></svg>Insights</a>
 <a href="{% url 'ads_home' %}" class="ios-app-item"><svg class="ic"><use href="#i-ads"/></svg>Ads</a>
+<button type="button" class="ios-app-item app-install" data-install hidden><svg class="ic"><use href="#i-plus"/></svg>{{ web_app.name }} installieren</button>
 </div></div>
 <button data-theme-toggle class="ios-btn-apps" aria-label="Hell oder dunkel" title="Hell oder dunkel"><svg class="ic"><use href="#i-theme"/></svg></button>
 {% if user.is_authenticated %}

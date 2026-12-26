@@ -14,6 +14,7 @@ urlpatterns = [
     path("register/", views.register_view, name="register"),
     path("logout/", views.logout_view, name="logout"),
     path("translate/", views.translate_view, name="translate"),
+    path("news/ping/", views.news_ping, name="news_ping"),
     path("news/", views.news_view, name="news"),
     path("profile/", views.profile_view, name="profile"),
     path("developer/", views.developer_view, name="developer"),

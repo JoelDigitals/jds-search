@@ -20,7 +20,7 @@
     html = html
       .replace(/\[([^\]\n]+)\]\(((?:https?:\/\/|\/(?!\/))[^\s)]+)\)/g, '<a href="$2" rel="noopener">$1</a>')
       .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/(^|[\s(])\*([^*\s][^*\n]*)\*(?=[\s).,!?:;]|$)/g, '$1<em>$2</em>');
+      .replace(/(^|[\s(])\*([^*\s][^*\n]*)\*(?=[\s).,!?:;<\[]|$)/g, '$1<em>$2</em>');
     if (sources && sources.length) {
       html = html.replace(/\[(\d+(?:\s*,\s*\d+)*)\](?!\()/g, function (all, list) {
         return list.split(',').map(function (n) {
@@ -32,7 +32,7 @@
     return html.replace(/\u0000(\d+)\u0000/g, function (_, i) { return '<code>' + codes[i] + '</code>'; });
   }
   JDS.markdown = function (text, sources) {
-    var out = [], list = '', para = [], lines = String(text).split('\n'), i, m;
+    var out = [], list = '', para = [], lines = String(text).replace(/【(\d+)[^】]*】/g, '[$1]').split('\n'), i, m;
     function endPara() { if (para.length) { out.push('<p>' + para.map(function (l) { return inline(l, sources); }).join('<br>') + '</p>'); para = []; } }
     function endList() { if (list) { out.push('</' + list + '>'); list = ''; } }
     for (i = 0; i < lines.length; i++) {
@@ -199,4 +199,10 @@
     setTimeout(function () { document.querySelectorAll('.toast.success').forEach(function (t) { t.remove(); }); }, 6000);
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/static/sw.js').catch(function () {});
   });
+
+  /* "Install as an app" appears in the apps menu when the browser offers it. */
+  var installer = null, install = document.querySelector('[data-install]');
+  addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); installer = e; if (install) install.hidden = false; });
+  addEventListener('appinstalled', function () { if (install) install.hidden = true; });
+  if (install) install.addEventListener('click', function () { if (installer) { installer.prompt(); installer = null; install.hidden = true; } });
 })();

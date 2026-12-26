@@ -1,3 +1,5 @@
+import json
+
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -102,9 +104,17 @@ def compose(request):
                 "subject": subject if subject.lower().startswith("re:") else f"Re: {subject}",
                 "body": f"\n\n{original.sender} schrieb:\n{quoted}",
             }
+        forward_id = int_param(request.GET.get("forward"), 0, 1, MAX_ID)
+        if forward_id:
+            original = get_object_or_404(Email, pk=forward_id, user=request.user)
+            form = {
+                "to": "", "subject": f"Fwd: {original.subject}"[:500],
+                "body": f"\n\n---------- Weitergeleitete Nachricht ----------\nVon: {original.sender}\n"
+                        f"An: {original.recipient}\nBetreff: {original.subject}\n\n{original.body}",
+            }
 
     return render(request, "mail_app/compose.html", {
-        **_sidebar(request), "form": form, "error": error, "draft": draft, "dev_mode": settings.DEBUG,
+        **_sidebar(request), "form": form, "error": error, "draft": draft, "outside": delivery.can_send_outside(),
     })
 
 
@@ -143,10 +153,20 @@ def mail_action(request, pk, action):
 def mail_webhook(request):
     if request.method != "POST":
         return JsonResponse({"error": "POST required"}, status=405)
-    if settings.MAIL_WEBHOOK_SECRET and not constant_time_compare(
+    # Without a secret anyone could put mails into the inboxes.
+    if not settings.MAIL_WEBHOOK_SECRET or not constant_time_compare(
         request.GET.get("secret", ""), settings.MAIL_WEBHOOK_SECRET
     ):
         return JsonResponse({"error": "forbidden"}, status=403)
+
+    if request.content_type == "application/json":
+        try:
+            data = json.loads(request.body)
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            return JsonResponse({"error": "invalid JSON"}, status=400)
+        return JsonResponse({"status": "ok" if delivery.receive_parsed(data) else "ignored"})
 
     mail = delivery.receive(
         request.POST.get("from", ""),

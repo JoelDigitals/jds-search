@@ -1,0 +1,11 @@
+<div class="serp-search-wrap">
+    <form method="GET" action="{% url 'search_home' %}" id="serpForm" autocomplete="off">
+        <div class="ios-serp-bar">
+            <input type="text" name="q" id="serpInput" class="ios-search-input" value="{{ query }}"{% if not query %} autofocus{% endif %} aria-label="Suchbegriff" autocomplete="off" placeholder="Web, Unternehmen, Orte, Produkte durchsuchen">
+            <button type="button" class="serp-go" id="serpClear" aria-label="Löschen" hidden><svg class="ic"><use href="#i-x"/></svg></button>
+            <button type="button" class="serp-go" id="serpMic" aria-label="Spracheingabe" hidden><svg class="ic"><use href="#i-mic"/></svg></button>
+            <button type="submit" class="serp-go" aria-label="Suchen"><svg class="ic"><use href="#i-search"/></svg></button>
+        </div>
+    </form>
+    <div class="ios-ac-drop" id="serpAC"></div>
+</div>

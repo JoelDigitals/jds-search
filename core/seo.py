@@ -7,7 +7,7 @@ from django.utils.safestring import mark_safe
 
 # Personal pages and tools; everything else is meant to be found.
 PRIVATE_PREFIXES = (
-    "/login/", "/password/", "/register/", "/logout/", "/profile/", "/developer/", "/mail/", "/planner/", "/notes/",
+    "/login/", "/password/", "/register/", "/logout/", "/oauth/", "/profile/", "/developer/", "/mail/", "/planner/", "/notes/",
     "/marketplace/cart/", "/marketplace/create/", "/present/my/", "/insights/", "/search/history/",
     "/search/verify/", "/search/ads/", "/search/wallet/", "/search/admin/", "/search/dns-guide/",
 )

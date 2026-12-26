@@ -48,6 +48,16 @@ class Command(BaseCommand):
             else:
                 self.bad(", ".join(names), "keine Treffer; Schlüssel und Kontingent prüfen")
 
+        self.stdout.write("Mail")
+        if settings.RESEND_API_KEY or settings.EMAIL_HOST_USER:
+            self.good("Versand", "Resend" if settings.RESEND_API_KEY else f"SMTP über {settings.EMAIL_HOST}")
+        else:
+            self.missing("Versand", "RESEND_API_KEY setzen, Domain und Schlüssel: https://resend.com")
+        if settings.MAIL_WEBHOOK_SECRET:
+            self.good("Empfang", "Geheimnis gesetzt; Ziel bei Forward Email: /mail/webhook/?secret=...")
+        else:
+            self.missing("Empfang", "MAIL_WEBHOOK_SECRET setzen und als Ziel bei Forward Email eintragen")
+
         self.stdout.write("Google")
         for name, value, hint in (
             ("Google-Ergebnisse", settings.GOOGLE_CSE_ID,

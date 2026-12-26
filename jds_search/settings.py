@@ -78,6 +78,27 @@ JOEL_DIGITALS_CLIENT_SECRET = os.environ.get("JOEL_DIGITALS_CLIENT_SECRET", "").
 # Shared secret for /mail/webhook/?secret=... (empty = webhook accepts every request).
 MAIL_WEBHOOK_SECRET = os.environ.get("MAIL_WEBHOOK_SECRET", "")
 
+def _pkce_required(client_id):
+    from core.oauth import pkce_required  # needs the loaded apps
+
+    return pkce_required(client_id)
+
+
+# "Mit JDS anmelden" for other websites (core/oauth.py)
+OAUTH2_PROVIDER = {
+    "SCOPES": {
+        "profile": "Deinen Benutzernamen und Anzeigenamen",
+        "email": "Deine JDS-Mailadresse",
+    },
+    "DEFAULT_SCOPES": ["profile"],
+    "PKCE_REQUIRED": _pkce_required,
+    "ACCESS_TOKEN_EXPIRE_SECONDS": 3600,
+    "REFRESH_TOKEN_EXPIRE_SECONDS": 30 * 24 * 3600,
+    "AUTHORIZATION_CODE_EXPIRE_SECONDS": 120,
+    # Ask once, not on every login.
+    "REQUEST_APPROVAL_PROMPT": "auto",
+}
+
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", ".lvh.me", ".jds-search.de", "*"]
 
 INSTALLED_APPS = [
@@ -87,6 +108,7 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "oauth2_provider",
     "core",
     "search",
     "jdai",
@@ -126,6 +148,7 @@ TEMPLATES = [
                 "django.contrib.messages.context_processors.messages",
                 "core.context_processors.jds_domain",
                 "core.context_processors.seo",
+                "core.context_processors.web_app",
             ],
         },
     },
@@ -171,17 +194,16 @@ else:
 
 AUTH_PASSWORD_VALIDATORS = []
 
-# Email SMTP - Fur Entwicklung: Console-Backend, Produktion: SMTP
-if DEBUG:
-    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
-else:
-    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
-
+# Mail to other providers: by HTTPS with Resend (works everywhere) or by SMTP (Render blocks it on the free plan).
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.forwardemail.net")
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", 587))
 EMAIL_USE_TLS = True
 EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+EMAIL_TIMEOUT = 15
+EMAIL_BACKEND = f"django.core.mail.backends.{'smtp' if EMAIL_HOST_USER else 'console'}.EmailBackend"
+MAIL_DAILY_LIMIT = int(os.environ.get("MAIL_DAILY_LIMIT", 50))  # external mails per user
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "noreply@jds-search.de")
 
 LANGUAGE_CODE = "de-de"
@@ -234,5 +256,6 @@ CSRF_TRUSTED_ORIGINS = [
 if sys.argv[1:2] == ["test"]:
     GROQ_API_KEY = OPENROUTER_API_KEY = TAVILY_API_KEY = BRAVE_SEARCH_API_KEY = EXA_API_KEY = ""
     JOEL_DIGITALS_CLIENT_ID = JOEL_DIGITALS_CLIENT_SECRET = ""
+    RESEND_API_KEY = EMAIL_HOST_USER = ""
     INSIGHTS_SITE_KEY = GOOGLE_CSE_ID = GOOGLE_SITE_VERIFICATION = ""
     PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]

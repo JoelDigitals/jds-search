@@ -12,5 +12,42 @@
         <code>GET /api/v1/calendar/events/</code> – Termine<br>
         <code>GET /api/v1/user/profile/</code> – Profil
     </p></div>
-    <div class="ios-card"><div class="ios-card-h">SSO / OAuth</div><p style="font-size:14px;color:var(--ios-text2);line-height:1.6;">Single Sign-On über alle JDS-Subdomains. Session-Cookie wird auf <code>.jds-search.de</code> gesetzt. Alle Apps teilen denselben Login.</p></div>
+    <div class="ios-card" id="oauth"><div class="ios-card-h">Mit JDS anmelden (OAuth 2.0)</div>
+    <p class="auth-text">Besucher deiner Website melden sich mit ihrem JDS-Konto an, ohne neues Passwort. Du bekommst Benutzername, Name und JDS-Mailadresse.</p>
+    {% if user.is_authenticated %}
+    {% for item in oauth_apps %}<details class="oauth-app"{% if item.secret %} open{% endif %}><summary><strong>{{ item.app.name }}</strong><small>{% if item.app.client_type == "public" %}Ohne Server (PKCE){% else %}Website mit Server{% endif %}</small></summary>
+        <div class="oauth-key"><span>Client-ID</span><code>{{ item.app.client_id }}</code></div>
+        {% if item.secret %}<div class="oauth-key new"><span>Client-Secret</span><code>{{ item.secret }}</code></div><p class="auth-error">Kopiere das Secret jetzt. Es wird nie wieder angezeigt.</p>{% endif %}
+        <form method="POST" action="{% url 'oauth2_provider:apps' %}">{% csrf_token %}<input type="hidden" name="app" value="{{ item.app.pk }}">
+        <div class="ios-input-group"><label for="ru{{ item.app.pk }}">Weiterleitungsadressen (eine pro Zeile)</label><textarea id="ru{{ item.app.pk }}" name="redirect_uris" class="ios-input" rows="3" required>{% for uri in item.app.redirect_uris.split %}{{ uri }}
+{% endfor %}</textarea></div>
+        <button class="ios-btn ios-btn-blue ios-btn-sm" name="action" value="save">Speichern</button>
+        {% if item.app.client_type != "public" %}<button class="ios-btn ios-btn-sm" name="action" value="secret" onclick="return confirm('Neues Secret erzeugen? Das alte gilt dann nicht mehr.')">Neues Secret</button>{% endif %}
+        <button class="ios-btn ios-btn-red ios-btn-sm" name="action" value="delete" onclick="return confirm('Diese Website löschen? Dort kann sich dann niemand mehr mit JDS anmelden.')">Löschen</button></form></details>{% endfor %}
+    <form method="POST" action="{% url 'oauth2_provider:apps' %}" class="oauth-new">{% csrf_token %}<h3>Website hinzufügen</h3>
+        <div class="ios-input-group"><label for="on">Name (sehen deine Besucher)</label><input id="on" name="name" class="ios-input" maxlength="100" placeholder="Mein Shop" required></div>
+        <div class="ios-input-group"><label for="or">Weiterleitungsadresse nach der Anmeldung</label><textarea id="or" name="redirect_uris" class="ios-input" rows="2" placeholder="https://mein-shop.de/login/jds" required></textarea></div>
+        <div class="ios-input-group"><label for="ok">Art</label><select id="ok" name="kind" class="ios-input"><option value="web">Website mit Server (mit Client-Secret)</option><option value="public">App oder reine Browser-Seite (ohne Secret, mit PKCE)</option></select></div>
+        <button class="ios-btn ios-btn-blue" name="action" value="create">Hinzufügen</button></form>
+    {% else %}<p><a href="{% url 'login' %}?next={% url 'developer' %}" class="ios-btn ios-btn-blue">Anmelden, um eine Website hinzuzufügen</a></p>{% endif %}
+    <details class="oauth-app"><summary><strong>So baust du es ein</strong></summary>
+        <ol class="oauth-steps">
+        <li>Verlinke deinen Button auf diese Adresse. <code>state</code> ist ein zufälliger Wert, den du dir in der Sitzung merkst:<pre>{{ oauth.authorization_endpoint }}
+  ?response_type=code
+  &amp;client_id=CLIENT_ID
+  &amp;redirect_uri=https://mein-shop.de/login/jds
+  &amp;scope=profile%20email
+  &amp;state=ZUFALLSWERT</pre></li>
+        <li>JDS schickt Besucher mit <code>code</code> und <code>state</code> zurück. Prüfe, ob <code>state</code> stimmt, und tausche den Code auf deinem Server innerhalb von 2 Minuten ein:<pre>curl {{ oauth.token_endpoint }} \
+  -u "CLIENT_ID:CLIENT_SECRET" \
+  -d grant_type=authorization_code \
+  -d code=CODE \
+  -d redirect_uri=https://mein-shop.de/login/jds</pre></li>
+        <li>Frage mit dem <code>access_token</code> das Profil ab. Erkenne Konten an <code>sub</code> wieder, der Wert ändert sich nie:<pre>curl {{ oauth.userinfo_endpoint }} -H "Authorization: Bearer ACCESS_TOKEN"
+
+{"sub": "42", "preferred_username": "mia", "name": "mia",
+ "email": "mia@jds-search.de", "email_verified": true}</pre></li></ol>
+        <p class="auth-text">Ohne Server brauchst du zusätzlich <code>code_challenge</code> und <code>code_verifier</code> (PKCE, S256). Alle Adressen maschinenlesbar: <a href="{% url 'oauth_metadata' %}">oauth-authorization-server</a></p>
+        <div class="ios-input-group"><label for="ob">Button zum Kopieren</label><textarea id="ob" class="ios-input" rows="3" readonly onclick="this.select()">&lt;a href="/login/jds/start" style="display:inline-block;padding:11px 22px;border-radius:99px;background:#007aff;color:#fff;font:600 15px system-ui;text-decoration:none"&gt;Mit JDS anmelden&lt;/a&gt;</textarea></div>
+    </details></div>
 </div>{% endblock %}

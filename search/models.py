@@ -44,6 +44,9 @@ class SearchIndex(models.Model):
     content = models.TextField(blank=True)
     category = models.CharField(max_length=100, default="Web")
     domain = models.CharField(max_length=253, blank=True, db_index=True)
+    keywords = models.TextField(blank=True)
+    # Everything else the page says about itself, see metadata.read().
+    meta = models.JSONField(default=dict, blank=True)
     is_verified = models.BooleanField(default=False, db_index=True)
     page_rank = models.FloatField(default=0.0)
     indexed_at = models.DateTimeField(auto_now_add=True)
@@ -119,8 +122,16 @@ class AdCampaign(models.Model):
     title = models.CharField(max_length=200)
     description = models.TextField(max_length=500)
     target_url = models.URLField()
+    # One per line: broad, "phrase" or [exact]
+    keywords = models.TextField(blank=True)
+    negative_keywords = models.TextField(blank=True)
+    # What the target page says about itself; decides if there are no keywords.
+    site_text = models.TextField(blank=True)
+    starts_on = models.DateField(null=True, blank=True)
+    ends_on = models.DateField(null=True, blank=True)
     budget = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     cost_per_click = models.DecimalField(max_digits=8, decimal_places=2, default=0.10)
+    spent = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     clicks = models.PositiveIntegerField(default=0)
     impressions = models.PositiveIntegerField(default=0)
     is_active = models.BooleanField(default=True)
@@ -132,9 +143,12 @@ class AdCampaign(models.Model):
     def __str__(self):
         return self.title
 
+    @property
+    def is_running(self):
+        return self.is_active and self.remaining_budget() >= self.cost_per_click
+
     def remaining_budget(self):
-        spent = self.clicks * self.cost_per_click
-        return max(self.budget - spent, 0)
+        return max(self.budget - self.spent, 0)
 
 
 class Wallet(models.Model):

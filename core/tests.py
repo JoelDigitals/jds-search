@@ -147,6 +147,44 @@ class MailTests(JDSTestCase):
         self.assertEqual(self.client.post("/mail/webhook/?secret=s3", data).json(), {"status": "ok"})
         self.assertEqual(Email.objects.get().user, self.mia)
 
+    def test_webhook_is_closed_without_a_secret(self):
+        self.assertEqual(self.client.post("/mail/webhook/?secret=", {"to": "mia@jds-search.de"}).status_code, 403)
+
+    @override_settings(MAIL_WEBHOOK_SECRET="s3")
+    def test_webhook_of_forward_email(self):
+        data = {
+            "messageId": "<1@b.de>", "subject": "Hallo", "from": {"value": [{"address": "A@b.de", "name": "A"}]},
+            "to": {"value": [{"address": "tom@jds-search.de"}]}, "recipients": ["mia@jds-search.de"],
+            "html": "<style>x</style><p>Guten <b>Tag</b></p>",
+        }
+
+        def post(**extra):
+            return self.client.post("/mail/webhook/?secret=s3", {**data, **extra}, content_type="application/json").json()
+
+        self.assertEqual(post(), {"status": "ok"})
+        mail = Email.objects.get()
+        self.assertEqual((mail.user, mail.sender, mail.folder), (self.mia, "a@b.de", "inbox"))
+        self.assertIn("Tag", mail.body)
+        self.assertNotIn("<", mail.body)
+        post()  # the provider delivers the same mail again
+        self.assertEqual(Email.objects.count(), 1)
+        post(messageId="<2@b.de>", dmarc={"status": {"result": "fail"}})
+        self.assertEqual(Email.objects.filter(folder="spam").count(), 1)
+
+    @override_settings(RESEND_API_KEY="k", MAIL_DAILY_LIMIT=1)
+    def test_mail_to_the_outside(self):
+        with patch("mail_app.delivery.requests.post") as post:
+            for _ in range(2):
+                self.client.post("/mail/compose/", {"to": "x@gmx.de", "subject": "Hi", "body": "Text"})
+        self.assertEqual(post.call_count, 1)
+        self.assertEqual(post.call_args.kwargs["json"]["from"], "mia@jds-search.de")
+        self.assertEqual(sorted(Email.objects.values_list("folder", flat=True)), ["draft", "sent"])
+
+    @override_settings(RESEND_API_KEY="", EMAIL_HOST_USER="")
+    def test_without_a_mail_service_nothing_is_called_sent(self):
+        self.client.post("/mail/compose/", {"to": "x@gmx.de", "subject": "Hi", "body": "Text"})
+        self.assertEqual(Email.objects.get().folder, "draft")
+
 
 class PlannerTests(JDSTestCase):
     def test_create_edit_delete(self):
@@ -172,6 +210,53 @@ class PlannerTests(JDSTestCase):
         self.assertNotContains(self.client.get("/planner/"), "Geheimtermin")
         self.assertEqual(self.client.get(f"/planner/edit/{event.pk}/").status_code, 404)
         self.assertEqual(self.client.post(f"/planner/delete/{event.pk}/").status_code, 404)
+        self.assertEqual(self.client.get("/planner/events/?q=geheim").json(), {"events": []})
+        self.assertEqual(self.client.post("/planner/calendars/", {"id": event.calendar_id, "name": "X"}).status_code, 404)
+
+    def events(self, first, last):
+        return [e["start"] for e in self.client.get(f"/planner/events/?from={first}&to={last}").json()["events"]]
+
+    def create(self, **data):
+        return self.client.post("/planner/create/", {
+            "title": "T", "start_time": "2026-03-23T09:00", "end_time": "2026-03-23T10:00", **data,
+        }, headers={"accept": "application/json"})
+
+    def test_repeating_events(self):
+        self.create(repeat="weekly", repeat_until="2026-04-06")
+        # Stays at 9 o'clock although summer time starts on 29 March.
+        self.assertEqual(self.events("2026-03-01", "2026-05-01"),
+                         ["2026-03-23T09:00", "2026-03-30T09:00", "2026-04-06T09:00"])
+        Event.objects.all().delete()
+        self.create(repeat="monthly", start_time="2026-01-31T09:00", end_time="2026-01-31T10:00")
+        self.assertEqual(self.events("2026-02-01", "2026-06-01"), ["2026-03-31T09:00", "2026-05-31T09:00"])
+        self.assertEqual(self.events("2040-01-01", "2040-02-01"), ["2040-01-31T09:00"])
+
+    def test_event_over_several_days(self):
+        self.create(end_time="2026-03-26T10:00")
+        self.assertEqual(len(self.events("2026-03-25", "2026-03-26")), 1)
+        self.assertEqual(self.events("2026-03-27", "2026-03-28"), [])
+        self.assertEqual(self.client.get("/planner/events/?from=x&to=y").status_code, 400)
+
+    def test_calendars(self):
+        self.client.get("/planner/")
+        first = Calendar.objects.get(user=self.mia)
+        self.assertEqual(self.client.post("/planner/calendars/", {"id": first.pk, "action": "delete"}).status_code, 400)
+        new = self.client.post("/planner/calendars/", {"name": "Arbeit", "color": "red"}).json()
+        self.assertEqual(new["color"], "#007aff")
+        self.create(calendar=new["id"])
+        self.assertEqual(Event.objects.get().calendar_id, new["id"])
+        foreign = Calendar.objects.create(user=self.tom, name="K")
+        self.create(calendar=foreign.pk)
+        self.assertFalse(Event.objects.filter(calendar=foreign).exists())
+        self.client.post("/planner/calendars/", {"id": new["id"], "action": "delete"})
+        self.assertEqual(Event.objects.count(), 1)
+
+    def test_errors_as_json(self):
+        self.assertIn("error", self.create(end_time="2026-03-22T10:00").json())
+
+    def test_installable_apps(self):
+        for path, app in (("/planner/", "calendar"), ("/search/maps/", "maps"), ("/mail/", "mail")):
+            self.assertContains(self.client.get(path), f"apps/{app}.json")
 
 
 class NoteTests(JDSTestCase):
@@ -355,6 +440,7 @@ class ResultListTests(JDSTestCase):
 
         text = "# Titel ## Was ist [das](https://a.de/b)? **Fett**\\. <b>C#</b> kostet 5 - 10 €.[1](#n) A \\[2\\] [...] Ende"
         self.assertEqual(_clean_snippet(text), "Titel Was ist das? Fett. C# kostet 5 - 10 €. A Ende")
+        self.assertEqual(_clean_snippet("Thema | Fakt |\n|---|---|\n Höhe"), "Thema Fakt Höhe")
         self.assertEqual(_date("2026-06-15T00:00:00Z"), "15.06.2026")
         self.assertEqual(_date(None), "")
         page = {"title": "Pythonとは", "description": "プログラミング言語の中でも近年特に注目を集めている"}

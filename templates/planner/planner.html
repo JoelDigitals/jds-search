@@ -1,23 +1,26 @@
-{% extends "base.html" %}{% block title %}{{ month_name }} {{ year }} – JDS Planer{% endblock %}{% block content %}
-<div class="ios-cal">
-    <div class="ios-cal-hdr">
-        <h1>{{ month_name }} {{ year }}</h1>
-        <a href="?year={{ prev_year }}&month={{ prev_month }}" class="ios-btn-apps" aria-label="Vorheriger Monat"><svg class="ic"><use href="#i-left"/></svg></a>
-        <a href="{% url 'planner_home' %}" class="ios-btn ios-btn-sm">Heute</a>
-        <a href="?year={{ next_year }}&month={{ next_month }}" class="ios-btn-apps" aria-label="Nächster Monat"><svg class="ic"><use href="#i-right"/></svg></a>
-        <a href="{% url 'event_create' %}" class="ios-btn ios-btn-blue ios-btn-sm"><svg class="ic"><use href="#i-plus"/></svg>Termin</a>
-    </div>
-    {% if not user.is_authenticated %}<div class="note-bar"><a href="{% url 'login' %}?next=/planner/">Melde dich an</a>, um deine Termine zu sehen.</div>{% endif %}
-    <div class="ios-cal-grid">
-        <div class="ios-cal-wdays"><span>Mo</span><span>Di</span><span>Mi</span><span>Do</span><span>Fr</span><span>Sa</span><span>So</span></div>
-        {% for week in weeks %}<div class="ios-cal-w">{% for d in week %}{% if d %}
-            <div class="ios-cal-day{% if d.date == today %} t{% endif %}"><a class="cal-add" href="{% url 'event_create' %}?date={{ d.date|date:'Y-m-d' }}" aria-label="Termin am {{ d.date|date:'j. F' }} anlegen"></a><span class="ios-cal-day-num">{{ d.day }}</span>
-                {% for e in d.events %}<a href="{% url 'event_edit' e.pk %}" class="ios-cal-ev" style="--c:{{ e.color }}" title="{{ e.title }}">{% if not e.all_day %}<b>{{ e.start_time|date:"H:i" }}</b> {% endif %}{{ e.title }}</a>{% endfor %}{% if d.more %}<span class="cal-more">+{{ d.more }} weitere</span>{% endif %}
-            </div>{% else %}<div class="ios-cal-day e"></div>{% endif %}{% endfor %}</div>{% endfor %}
-    </div>
-    {% if user.is_authenticated %}<h2 class="sub-h">Nächste Termine</h2>
-    {% for e in upcoming %}<div class="ios-card ev-row" style="--c:{{ e.color }}"><div class="ev-date"><b>{{ e.start_time|date:"j" }}</b>{{ e.start_time|date:"M" }}</div>
-        <div class="ev-main"><a href="{% url 'event_edit' e.pk %}">{{ e.title }}</a><small>{% if e.all_day %}Ganztägig{% else %}{{ e.start_time|date:"H:i" }} bis {% if e.start_time|date:"Ymd" != e.end_time|date:"Ymd" %}{{ e.end_time|date:"j.n. " }}{% endif %}{{ e.end_time|date:"H:i" }}{% endif %}{% if e.location %} · {{ e.location }}{% endif %}</small>{% if e.description %}<p>{{ e.description|truncatechars:140 }}</p>{% endif %}</div>
-        <button class="ios-btn-apps" data-post="{% url 'event_delete' e.pk %}" data-confirm="Termin „{{ e.title }}“ löschen?" aria-label="Löschen" title="Löschen"><svg class="ic"><use href="#i-trash"/></svg></button></div>
-    {% empty %}<div class="ios-empty small">Keine anstehenden Termine. Klicke im Kalender auf einen Tag, um einen anzulegen.</div>{% endfor %}{% endif %}
-</div>{% endblock %}
+{% extends "base.html" %}{% load static %}{% block title %}{{ month_name }} {{ year }} – JDS Kalender{% endblock %}
+{% block topbar_class %}cal-top{% endblock %}
+{% block topbar_nav %}<button type="button" class="ios-btn-apps" id="calMenu" aria-label="Seitenleiste" title="Seitenleiste"><svg class="ic"><use href="#i-menu"/></svg></button><strong class="cal-name">Kalender</strong>{% endblock %}
+{% block topbar_search %}<div class="cal-bar"><button type="button" class="ios-btn ios-btn-sm" id="calToday">Heute</button><button type="button" class="ios-btn-apps" id="calPrev" aria-label="Zurück" title="Zurück"><svg class="ic"><use href="#i-left"/></svg></button><button type="button" class="ios-btn-apps" id="calNext" aria-label="Weiter" title="Weiter"><svg class="ic"><use href="#i-right"/></svg></button><h1 id="calTitle">{{ month_name }} {{ year }}</h1>
+<input type="search" id="calSearch" class="ios-input slim" placeholder="Termine suchen" aria-label="Termine suchen"><select id="calView" class="ios-input slim" aria-label="Ansicht"><option value="day">Tag</option><option value="week">Woche</option><option value="month">Monat</option><option value="list">Terminübersicht</option></select></div>{% endblock %}
+{% block content %}
+<div class="cal">
+    <aside class="cal-side" id="calSide"><button type="button" class="cal-new" id="calNew"><svg class="ic"><use href="#i-plus"/></svg>Eintragen</button><div id="calMini"></div>
+        <div class="cal-own"><h2>Meine Kalender<button type="button" id="calAdd" aria-label="Kalender hinzufügen" title="Kalender hinzufügen"><svg class="ic"><use href="#i-plus"/></svg></button></h2><div id="calList"></div></div></aside>
+    <main class="cal-main" id="calMain">{% if not user.is_authenticated %}<div class="note-bar"><a href="{% url 'login' %}?next=/planner/">Melde dich an</a>, um deine Termine zu sehen und einzutragen.</div>{% endif %}<div class="cal-view" id="calBody"></div></main>
+    <button type="button" class="cal-fab" id="calFab" aria-label="Termin eintragen"><svg class="ic"><use href="#i-plus"/></svg></button>
+</div>
+<dialog class="cal-dialog" id="calDialog"><form id="calForm" novalidate>
+    <input name="title" class="cal-title" placeholder="Titel hinzufügen" aria-label="Titel" maxlength="300" autocomplete="off">
+    <p class="auth-error" id="calError" role="alert" hidden></p>
+    <label class="check"><input type="checkbox" name="all_day"> Ganztägig</label>
+    <div class="cal-times"><input type="date" name="d1" aria-label="Von, Datum"><input type="time" name="t1" aria-label="Von, Uhrzeit"><span>bis</span><input type="time" name="t2" aria-label="Bis, Uhrzeit"><input type="date" name="d2" aria-label="Bis, Datum"></div>
+    <div class="cal-field"><svg class="ic"><use href="#i-repeat"/></svg><select name="repeat" aria-label="Wiederholen"><option value="">Keine Wiederholung</option><option value="daily">Täglich</option><option value="weekly">Wöchentlich</option><option value="biweekly">Alle zwei Wochen</option><option value="monthly">Monatlich</option><option value="yearly">Jährlich</option></select><label id="calUntil">bis <input type="date" name="repeat_until"></label></div>
+    <div class="cal-field"><svg class="ic"><use href="#i-map"/></svg><input name="location" placeholder="Ort" aria-label="Ort" maxlength="500"><a id="calMap" target="_blank" hidden>Karte</a></div>
+    <div class="cal-field"><svg class="ic"><use href="#i-note"/></svg><textarea name="description" rows="3" placeholder="Beschreibung" aria-label="Beschreibung"></textarea></div>
+    <div class="cal-field"><svg class="ic"><use href="#i-calendar"/></svg><select name="calendar" aria-label="Kalender"></select><input type="color" name="color" class="color-in" aria-label="Farbe"></div>
+    <p class="hint" id="calSeries" hidden>Änderungen gelten für die ganze Serie.</p>
+    <div class="form-foot"><button class="ios-btn ios-btn-blue">Speichern</button><button type="button" class="ios-btn" id="calCancel">Abbrechen</button><button type="button" class="ios-btn ios-btn-red push" id="calDelete">Löschen</button></div>
+</form></dialog>
+{{ data|json_script:"cal-data" }}
+{% endblock %}{% block extra_js %}<script src="{% static 'js/calendar.js' %}" defer></script>{% endblock %}

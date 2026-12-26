@@ -3,7 +3,7 @@
     <div class="ios-mail-main mail-read">
         <div class="mail-tools">
             <a href="{% url 'mail_folder' email.folder %}" class="ios-btn ios-btn-sm"><svg class="ic"><use href="#i-left"/></svg>Zurück</a>
-            {% if email.folder != 'sent' %}<a href="{% url 'mail_compose' %}?reply={{ email.pk }}" class="ios-btn ios-btn-blue ios-btn-sm">Antworten</a>{% endif %}
+            {% if email.folder != 'sent' %}<a href="{% url 'mail_compose' %}?reply={{ email.pk }}" class="ios-btn ios-btn-blue ios-btn-sm">Antworten</a>{% endif %}<a href="{% url 'mail_compose' %}?forward={{ email.pk }}" class="ios-btn ios-btn-sm">Weiterleiten</a>
             {% if email.folder == 'trash' or email.folder == 'archive' or email.folder == 'spam' %}<button class="ios-btn ios-btn-sm" data-post="{% url 'mail_action' email.pk 'inbox' %}">In den Posteingang</button>{% endif %}
             {% if email.folder == 'inbox' %}<button class="ios-btn ios-btn-sm" data-post="{% url 'mail_action' email.pk 'unread' %}">Als ungelesen</button><button class="ios-btn ios-btn-sm" data-post="{% url 'mail_action' email.pk 'archive' %}">Archivieren</button><button class="ios-btn ios-btn-sm" data-post="{% url 'mail_action' email.pk 'spam' %}">Spam</button>{% endif %}
             {% if email.folder == 'trash' %}<button class="ios-btn ios-btn-red ios-btn-sm" data-post="{% url 'mail_action' email.pk 'delete' %}" data-confirm="Diese E-Mail endgültig löschen?">Endgültig löschen</button>{% else %}<button class="ios-btn ios-btn-red ios-btn-sm" data-post="{% url 'mail_action' email.pk 'trash' %}">Löschen</button>{% endif %}

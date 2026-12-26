@@ -22,7 +22,7 @@ SUBDOMAIN_CONFIG = {
 # Always reachable regardless of subdomain restriction (auth flow, admin, static).
 SHARED_PATHS = (
     "/login/", "/password/", "/register/", "/logout/", "/admin/", "/favicon.ico", "/static/",
-    "/jdai/assist/", "/jdai/status/", "/insights/collect/",
+    "/oauth/", "/.well-known/", "/news/ping/", "/jdai/assist/", "/jdai/status/", "/insights/collect/",
 )
 
 BASE_DOMAINS = ("lvh.me", "jds-search.de")

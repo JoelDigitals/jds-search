@@ -4,32 +4,21 @@
 {% block extra_head %}
 {% if map_points %}<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>{% endif %}
 {% endblock %}
+{% block topbar_class %}has-search{% endblock %}{% block topbar_nav %}{% endblock %}{% block topbar_search %}{% include "search/_bar.html" %}{% endblock %}
 {% block content %}
-<div class="serp-layout">
-<main class="serp-main">
-    <div class="serp-search-wrap">
-        <form method="GET" action="{% url 'search_home' %}" id="serpForm" autocomplete="off">
-            <div class="ios-serp-bar">
-                <a href="{% url 'landing' %}" class="ios-serp-logo"><span>J</span>DS</a>
-                <svg class="ios-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                <input type="text" name="q" id="serpInput" class="ios-search-input" value="{{ query }}" autofocus autocomplete="off" placeholder="Web, Unternehmen, Orte, Produkte durchsuchen">
-                <button type="submit" class="ios-search-submit">Suchen</button>
-            </div>
-        </form>
-        <div class="ios-ac-drop" id="serpAC"></div>
-    </div>
-
-    {% if query %}
-    <div class="serp-tabs-row">
-        <div class="ios-serp-tabs">
-            {% for tab in tabs %}{% if tab.count or tab.active %}<a href="{{ tab.url }}" class="ios-serp-tab{% if tab.active %} active{% endif %}{% if tab.count == 0 and not tab.active %} is-empty{% endif %}">{{ tab.label }}<span class="serp-tab-count">{{ tab.count }}</span></a>{% endif %}{% endfor %}
-        </div>
-    </div>
-    {% endif %}
-
-    {% if query %}
-    <details class="serp-filters"{% if has_filters or active_cat or sort != "relevance" %} open{% endif %}>
-    <summary><span><strong>{{ total }}</strong> Ergebnis{{ total|pluralize:"se" }} in {{ query_time }} Sek.{% if has_location %} · Standort berücksichtigt{% endif %}</span><b>Filter</b></summary>
+{% if query %}
+<div class="serp-page">
+<div class="serp-top">
+    <nav class="serp-tabs-row" aria-label="Ergebnisarten"><div class="ios-serp-tabs">
+        <a href="{% url 'jdai_home' %}?q={{ query|urlencode }}&amp;los=1" class="ios-serp-tab">KI-Modus</a>
+        {% for tab in tabs %}{% if not tab.more %}<a href="{{ tab.url }}" class="ios-serp-tab{% if tab.active %} active{% endif %}"{% if tab.active %} aria-current="page"{% endif %}>{{ tab.label }}</a>{% endif %}{% endfor %}
+        <div class="tabs-more"><button type="button" class="ios-serp-tab{% if more_label %} active{% endif %}" data-drop="tabsMore">{{ more_label|default:"Mehr" }} <i aria-hidden="true">▾</i></button>
+        <div class="ios-prof-drop" id="tabsMore">{% for tab in tabs %}{% if tab.more %}<a href="{{ tab.url }}" class="ios-serp-tab{% if tab.active %} active{% endif %}"{% if tab.active %} aria-current="page"{% endif %}>{{ tab.label }}</a>{% endif %}{% endfor %}<a href="{{ maps_url }}" class="ios-serp-tab">Maps</a></div></div>
+        {% if active_type != "images" %}<button type="button" class="ios-serp-tab serp-tools" aria-expanded="{% if has_filters %}true{% else %}false{% endif %}" aria-controls="serpFilters">Suchfilter</button>{% endif %}
+    </div></nav>
+    {% if active_type != "images" %}
+    <div class="serp-filters" id="serpFilters"{% if not has_filters %} hidden{% endif %}>
+    <p class="serp-count">{% if page > 1 %}Seite {{ page }} von {% endif %}{{ total }} Ergebnis{{ total|pluralize:"se" }} ({{ query_time }} Sekunden){% if has_location %} · Standort berücksichtigt{% endif %}</p>
     <form method="GET" action="{% url 'search_home' %}" class="serp-filterbar">
         <input type="hidden" name="q" value="{{ query }}">
         {% if active_type != "all" %}<input type="hidden" name="type" value="{{ active_type }}">{% endif %}
@@ -82,49 +71,65 @@
     </div>
     {% endif %}
 
-    </details>
+    </div>
+    {% endif %}
+</div>
+{% endif %}
+<div class="serp-layout{% if active_type == 'images' %} serp-wide{% endif %}">
+<main class="serp-main">
+
+    {% if query %}
+
+    {% for ad in ads %}{% include "search/_ad.html" %}{% endfor %}
 
     {% if answer %}
-    <div class="serp-ai" id="serpAi">
-        <div class="serp-ai-head"><svg class="ic"><use href="#i-ai"/></svg><span id="serpAiTitle">Kurzüberblick</span><button type="button" class="ios-btn ios-btn-sm" id="serpAiGo">Mit JDAI zusammenfassen</button></div>
-        <div class="serp-ai-text" id="serpAiText"><p>{{ answer.text }}</p></div>
+    <section class="serp-ai" id="serpAi" aria-label="KI-Antwort" aria-live="polite">
+        <div class="serp-ai-head"><svg class="ic"><use href="#i-ai"/></svg><span>Übersicht mit KI</span></div>
+        <div class="serp-ai-text" id="serpAiText">{% if answer.text %}<p>{{ answer.text }}</p>{% endif %}</div>
         {% if answer.facts %}<div class="serp-ai-facts">{% for fact in answer.facts %}<span class="serp-ai-fact">{{ fact }}</span>{% endfor %}</div>{% endif %}
-        {% if answer.sources %}<div class="serp-sources"><span>Quellen:</span>{% for s in answer.sources %}<a href="{{ s.url }}" class="serp-source">{{ s.title|truncatechars:28 }}</a>{% endfor %}</div>{% endif %}
-    </div>
+        <div class="serp-sources" id="serpAiSources">{% for s in answer.sources %}<a href="{{ s.url }}" class="serp-source"><b>{{ s.title|truncatechars:60 }}</b><small>{{ s.label }}</small></a>{% endfor %}</div>
+        <div class="serp-ai-foot"><span>KI-Antworten können Fehler enthalten.</span><a href="{% url 'jdai_home' %}?q={{ query|urlencode }}">Mit JDAI weiterfragen</a></div>
+    </section>
     {% endif %}
 
     {% if correction %}<div class="serp-suggest">Meinten Sie <a href="?q={{ correction|urlencode }}">{{ correction }}</a>?</div>{% endif %}
 
-    {% if sections or results %}
+    {% if active_type == "images" %}
+    {% if images %}
+    <div class="pics">{% for image in images %}{% include "search/_image.html" %}{% endfor %}</div>
+    {% if more_images_url %}<div class="pics-more"><a href="{{ more_images_url }}" class="ios-btn ios-btn-blue">Mehr Bilder</a></div>{% endif %}
+    {% else %}<div class="serp-empty"><h2>Keine Bilder zu „{{ query }}“</h2><p>Probiere einen allgemeineren Begriff.</p></div>{% endif %}
+    {% elif sections or results %}
     {% for section in sections %}
     <section class="hits hits-{{ section.type }}" aria-label="{{ section.label }}">
-        <div class="hits-head"><h2>{{ section.label }}</h2>{% if section.more_url %}<a href="{{ section.more_url }}">Alle {{ section.count }} anzeigen</a>{% endif %}</div>
-        <div class="hits-list">{% for hit in section.hits %}{% include "search/_hit.html" %}{% endfor %}</div>
+        <div class="hits-head"><h2>{{ section.label }}</h2>{% if section.more_url and section.type != "web" %}<a href="{{ section.more_url }}">Alle {{ section.count }} anzeigen</a>{% endif %}</div>
+        <div class="hits-list">{% for hit in section.hits %}{% include "search/_hit.html" %}{% if section.type == "web" and images and forloop.counter == strip_after %}
+        <div class="strip"><div class="hits-head"><h2>Bilder</h2><a href="{{ images_url }}">Alle Bilder</a></div>
+        <div class="strip-row">{% for image in images|slice:":10" %}{% include "search/_image.html" %}{% endfor %}</div></div>{% endif %}{% endfor %}</div>
     </section>
-    {% if section.ad %}{% include "search/_ad.html" with ad=section.ad %}{% endif %}
     {% endfor %}
     {% if results %}
-    <section class="hits{% if active_type == 'product' %} hits-product{% endif %}"><div class="hits-list">
-        {% for item in results %}{% if item.0 == "ad" %}{% include "search/_ad.html" with ad=item.1 %}{% else %}{% include "search/_hit.html" with hit=item.1 %}{% endif %}{% endfor %}
+    <section class="hits{% if active_type == 'product' %} hits-product{% endif %}{% if active_type == 'short' %} hits-short{% endif %}"><div class="hits-list">
+        {% for hit in results %}{% include "search/_hit.html" %}{% endfor %}
     </div></section>
     {% endif %}
-
-    {% if page_links %}
-    <div class="ios-pages">
-        {% if prev_url %}<a href="{{ prev_url }}" class="ios-page" aria-label="Vorherige Seite"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg></a>{% endif %}
-        {% for p in page_links %}{% if p.gap %}<span class="serp-gap">…</span>{% elif p.current %}<span class="ios-page current">{{ p.number }}</span>{% else %}<a href="{{ p.url }}" class="ios-page">{{ p.number }}</a>{% endif %}{% endfor %}
-        {% if next_url %}<a href="{{ next_url }}" class="ios-page" aria-label="Nächste Seite"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg></a>{% endif %}
-    </div>
-    {% endif %}
-
-    {% include "search/_google.html" %}
 
     {% if related_searches %}
     <div class="serp-related">
         <h3>Ähnliche Suchanfragen</h3>
-        <div class="serp-chip-wrap">{% for term in related_searches %}<a href="?q={{ term|urlencode }}" class="ios-tag">{{ term }}</a>{% endfor %}</div>
+        <div class="related-list">{% for term in related_searches %}<a href="?q={{ term|urlencode }}" ><svg class="ic"><use href="#i-search"/></svg>{{ term }}</a>{% endfor %}</div>
     </div>
     {% endif %}
+
+    {% if page_links %}
+    <nav class="ios-pages" aria-label="Seiten"><div class="pages-logo" aria-hidden="true"><span>J</span>DS</div>
+        {% if prev_url %}<a href="{{ prev_url }}" class="ios-page" aria-label="Vorherige Seite">Zurück</a>{% endif %}
+        {% for p in page_links %}{% if p.gap %}<span class="serp-gap">…</span>{% elif p.current %}<span class="ios-page current">{{ p.number }}</span>{% else %}<a href="{{ p.url }}" class="ios-page">{{ p.number }}</a>{% endif %}{% endfor %}
+        {% if next_url %}<a href="{{ next_url }}" class="ios-page" aria-label="Nächste Seite">Weiter</a>{% endif %}
+    </nav>
+    {% endif %}
+
+    {% include "search/_google.html" %}
 
     {% else %}
     <div class="serp-empty">
@@ -208,7 +213,7 @@
     {% endif %}
 </main>
 
-{% if query %}
+{% if query and page == 1 and active_type != "images" %}{% if map_points or knowledge %}
 <aside class="serp-aside">
     {% if map_points %}
     <section class="serp-card serp-map-card">
@@ -259,25 +264,67 @@
         <a href="{% url 'my_profile' %}" class="ios-btn ios-btn-blue ios-btn-sm">Profil erstellen</a>
     </section>
 </aside>
-{% endif %}
+{% endif %}{% endif %}
 </div>
+{% if query %}<footer class="serp-foot"><div>Deutschland</div><nav aria-label="Fußzeile"><a href="{% url 'my_profile' %}">Unternehmen eintragen</a><a href="{% url 'ads_home' %}">Werben mit JDS</a><a href="{% url 'developer' %}">Entwickler</a><a href="{% url 'insights_home' %}">Insights</a><a href="{% url 'privacy' %}">Datenschutz</a></nav></footer></div>
+<dialog class="pic-view" id="picView"><button type="button" aria-label="Schließen"><svg class="ic"><use href="#i-x"/></svg></button><img alt="" referrerpolicy="no-referrer"><div><b></b><small></small><a class="ios-btn ios-btn-blue ios-btn-sm" rel="noopener">Seite öffnen</a></div></dialog>{% endif %}
 {% endblock %}
 {% block extra_js %}
-{% if answer %}{{ query|json_script:"serpQuery" }}<script>
+{% if answer %}{{ query|json_script:"serpQuery" }}{{ ai_context|json_script:"serpContext" }}<script>
 document.addEventListener('DOMContentLoaded', function () {
-    var go = document.getElementById('serpAiGo'), out = document.getElementById('serpAiText'), before = out.innerHTML, run = null;
-    go.onclick = function () {
-        if (run) { run.stop(); return; }
-        var text = '', sources = [];
-        go.textContent = 'Stopp'; out.innerHTML = '<span class="ai-dots"><i></i><i></i><i></i></span>';
-        run = JDS.stream('/jdai/assist/search/', { text: JSON.parse(document.getElementById('serpQuery').textContent) }, {
-            sources: function (s) { sources = s; },
-            t: function (t) { text += t; document.getElementById('serpAiTitle').textContent = 'JDAI-Antwort'; out.innerHTML = JDS.markdown(text, sources); },
-            error: function (m) { out.innerHTML = before + '<p class="ai-error">' + JDS.esc(m) + '</p>'; text = ''; },
-            end: function () { run = null; if (text) go.remove(); else { go.textContent = 'Mit JDAI zusammenfassen'; if (!out.querySelector('.ai-error')) out.innerHTML = before; } }
-        });
-    };
+    function read(id) { return JSON.parse(document.getElementById(id).textContent); }
+    var box = document.getElementById('serpAi'), out = document.getElementById('serpAiText'), before = out.innerHTML;
+    var list = document.getElementById('serpAiSources'), text = '', sources = [], failed = false;
+    out.innerHTML = '<span class="ai-dots"><i></i><i></i><i></i></span>';
+    JDS.stream('/jdai/assist/search/', { text: read('serpQuery'), context: read('serpContext') }, {
+        sources: function (s) { sources = s; },
+        t: function (t) {
+            var facts = box.querySelector('.serp-ai-facts');
+            if (facts) facts.remove();
+            text += t; out.innerHTML = JDS.markdown(text, sources);
+        },
+        error: function () { failed = true; },
+        end: function () {
+            // Without a model the short overview of the hits stays. Without that there is nothing to show.
+            if (!text) { if (before.trim()) out.innerHTML = before; else box.remove(); return; }
+            if (failed) return;
+            text = text.replace(/【(\d+)[^】]*】/g, '[$1]');
+            var used = sources.filter(function (s) { return new RegExp('\\[[\\d,\\s]*\\b' + s.n + '\\b[\\d,\\s]*\\]').test(text); }).slice(0, 4);
+            if (used.length) list.innerHTML = used.map(function (s) {
+                return '<a class="serp-source" href="' + JDS.esc(s.url) + '"><b>' + JDS.esc(s.title) + '</b><small>' + JDS.esc(s.label) + '</small></a>';
+            }).join('');
+        }
+    });
 });
+</script>{% endif %}
+{% if query %}<script>
+(function () {
+    var tools = document.querySelector('.serp-tools'), filters = document.getElementById('serpFilters');
+    if (tools) tools.onclick = function () { filters.hidden = !filters.hidden; tools.setAttribute('aria-expanded', !filters.hidden); };
+    // Pictures come from other sites: remove what does not load or is only a tiny symbol.
+    function check(img) {
+        var tile = img.closest('.pic'), bad = !img.naturalWidth || (tile && Math.min(img.naturalWidth, img.naturalHeight) < 80);
+        if (bad) (tile || img.closest('.hit-thumb') || img).remove();
+    }
+    document.querySelectorAll('.pic img, .hit-thumb img, .hit-icon img').forEach(function (img) {
+        if (img.complete && img.src && (img.naturalWidth || img.loading !== 'lazy')) check(img);
+        img.addEventListener('load', function () { check(img); });
+        img.addEventListener('error', function () { check(img); });
+    });
+    var view = document.getElementById('picView');
+    if (!view.showModal) return;
+    document.addEventListener('click', function (e) {
+        var pic = e.target.closest('.pic');
+        if (!pic || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        e.preventDefault();
+        view.querySelector('img').src = pic.querySelector('img').src;
+        view.querySelector('b').textContent = pic.dataset.title;
+        view.querySelector('small').textContent = pic.dataset.domain;
+        view.querySelector('a').href = pic.href;
+        view.showModal();
+    });
+    view.addEventListener('click', function (e) { if (e.target === view || e.target.closest('button')) view.close(); });
+})();
 </script>{% endif %}
 <script>
 (function(){
@@ -286,6 +333,15 @@ document.addEventListener('DOMContentLoaded', function () {
     var form=document.getElementById('serpForm');
     if(!input||!box||!form)return;
     var items=[],idx=-1,timer=null;
+    var clear=document.getElementById('serpClear'),mic=document.getElementById('serpMic'),Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
+    function showClear(){clear.hidden=!input.value;}
+    clear.onclick=function(){input.value='';showClear();hide();input.focus();};
+    input.addEventListener('input',showClear);showClear();
+    if(Speech){mic.hidden=false;mic.onclick=function(){
+        var rec=new Speech();rec.lang='de-DE';mic.classList.add('listening');rec.start();
+        rec.onresult=function(e){input.value=e.results[0][0].transcript;form.submit();};
+        rec.onerror=rec.onend=function(){mic.classList.remove('listening');};
+    };}
     function hide(){box.style.display='none';box.innerHTML='';idx=-1;}
     function renderBox(){
         if(!items.length){hide();return;}

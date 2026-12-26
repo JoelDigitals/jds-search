@@ -1,5 +1,8 @@
 import re
 
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
+from django.http import HttpResponse
 from django.shortcuts import render, redirect
 from django.contrib.auth import login, logout, authenticate, update_session_auth_hash
 from django.contrib.auth.models import User
@@ -8,7 +11,7 @@ from django.contrib.auth.decorators import login_required
 from django.db.models import Q
 from mail_app.delivery import user_for
 from mail_app.models import UserEmail
-from core import joel_digitals
+from core import joel_digitals, oauth
 from core.app_views import NEXT_KEY
 from core.models import AppLink, AppRequest
 from core.news_data import NEWS_ARTICLES
@@ -57,6 +60,7 @@ def login_view(request):
 
 
 def register_view(request):
+    next_url = request.POST.get("next") or request.GET.get("next", "")
     if request.method == "POST":
         username = request.POST.get("username", "").strip()
         email_local = request.POST.get("email_local", "").strip().lower()
@@ -86,7 +90,9 @@ def register_view(request):
             errors.append("Passwort muss mindestens 5 Zeichen lang sein.")
 
         if errors:
-            return render(request, "core/register.html", {"errors": errors, "username": username, "email_local": email_local})
+            return render(request, "core/register.html", {
+                "errors": errors, "username": username, "email_local": email_local, "next": next_url,
+            })
 
         user = User.objects.create_user(username=username, password=password1)
         user.email = f"{email_local}@jds-search.de"
@@ -95,9 +101,9 @@ def register_view(request):
         UserEmail.objects.get_or_create(user=user, defaults={"address": f"{email_local}@jds-search.de"})
 
         login(request, user)
-        return redirect("search_home")
+        return redirect(safe_next(request, next_url, "search_home"))
 
-    return render(request, "core/register.html", {"username": "", "email_local": ""})
+    return render(request, "core/register.html", {"username": "", "email_local": "", "next": next_url})
 
 
 def logout_view(request):
@@ -116,7 +122,22 @@ def translate_view(request):
 
 
 def news_view(request):
-    return render(request, "core/news.html", {"articles": NEWS_ARTICLES})
+    from search.crawler import latest_news
+
+    return render(request, "core/news.html", {"articles": NEWS_ARTICLES, "latest": latest_news()})
+
+
+@csrf_exempt
+@require_POST
+def news_ping(request):
+    """Called by static/js/news.js on other websites. Only the address counts; the page itself is read by us."""
+    from search.crawler import news_ping as report
+
+    try:
+        report(request.body[:2100].decode("utf-8", "replace").strip())
+    except ValueError:
+        pass  # no valid address
+    return HttpResponse(status=204, headers={"Access-Control-Allow-Origin": "*"})
 
 
 @login_required
@@ -158,6 +179,7 @@ def profile_view(request):
         "api_keys": api_keys,
         "app_link": AppLink.objects.filter(user=request.user).first(),
         "app_ready": joel_digitals.configured(),
+        "connected": oauth.connected_apps(request.user),
         "search_count": search_count,
         "mail_count": mail_count,
         "event_count": event_count,
@@ -181,10 +203,11 @@ def developer_view(request):
                     "api_keys": APIKey.objects.filter(user=request.user, is_active=True),
                     "new_key": key,
                     "new_prefix": prefix,
+                    **oauth.developer_context(request),
                 })
             if action == "revoke_key" and request.POST.get("key_id", "").isdigit():
                 APIKey.objects.filter(user=request.user, pk=request.POST["key_id"]).update(is_active=False)
                 messages.success(request, "API-Key widerrufen.")
                 return redirect("developer")
 
-    return render(request, "core/developer.html", {"api_keys": api_keys})
+    return render(request, "core/developer.html", {"api_keys": api_keys, **oauth.developer_context(request)})

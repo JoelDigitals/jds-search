@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block title %}Mit JDS anmelden{% endblock %}{% block content %}
+<div class="ios-auth-center"><div class="ios-auth-card"><h1><span>J</span>DS</h1>
+{% if error %}<h2>Anmeldung nicht möglich</h2>
+<p class="auth-text">Die Website hat eine ungültige Anfrage geschickt. Bitte gib ihrem Betreiber diese Meldung weiter:</p>
+<p class="auth-error" role="alert">{{ error.error }}{% if error.description %}: {{ error.description }}{% endif %}</p>
+<div class="auth-links"><a href="{% url 'landing' %}">Zur Startseite</a></div>
+{% else %}<h2>Bei „{{ application.name }}“ anmelden</h2>
+<p class="auth-text">Du bist als <strong>{{ user.username }}</strong> angemeldet. <strong>{{ target_host }}</strong> bekommt:</p>
+<ul class="oauth-scopes">{% for text in scopes_descriptions %}<li>{{ text }}</li>{% endfor %}</ul>
+<p class="auth-text">Dein Passwort, deine Mails und deine anderen Daten bleiben bei JDS. Den Zugriff kannst du im Profil beenden.</p>
+<form method="post">{% csrf_token %}{% for field in form %}{% if field.is_hidden %}{{ field }}{% endif %}{% endfor %}
+{% if form.errors %}<p class="auth-error" role="alert">Die Anfrage ist unvollständig. Bitte starte die Anmeldung auf der Website neu.</p>{% endif %}
+<button class="ios-submit" name="allow" value="1">Weiter zu {{ target_host }}</button>
+<button class="ios-btn oauth-cancel">Abbrechen</button></form>
+{% endif %}</div></div>{% endblock %}

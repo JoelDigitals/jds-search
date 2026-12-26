@@ -6,6 +6,7 @@ import unicodedata
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from urllib.parse import urlencode
 
 from django.db import connections
 from django.db.models import Avg, Count, OuterRef, Subquery
@@ -212,6 +213,31 @@ def _service_matches(services, words):
     return matches[:3]
 
 
+# Tabs that search certain websites only.
+SPECIAL_SITES = {
+    "video": ("youtube.com", "vimeo.com", "dailymotion.com", "ardmediathek.de", "zdf.de"),
+    "short": ("youtube.com/shorts", "tiktok.com", "instagram.com/reel"),
+    "news": ("tagesschau.de", "spiegel.de", "zeit.de", "faz.net", "sueddeutsche.de", "n-tv.de", "welt.de",
+             "zdfheute.de", "heise.de", "dw.com", "stern.de", "t-online.de"),
+    "product": ("amazon.de", "otto.de", "ebay.de", "idealo.de", "kaufland.de", "mediamarkt.de", "etsy.com",
+                "zalando.de", "galaxus.de", "ikea.com", "lidl.de", "thomann.de"),
+    "forum": ("reddit.com", "gutefrage.net", "stackoverflow.com", "computerbase.de", "motor-talk.de",
+              "chefkoch.de/forum", "quora.com", "hardwareluxx.de/community"),
+}
+
+
+def video_info(url):
+    """{"thumb", "short"} if the address belongs to a single video, else None."""
+    match = re.search(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/)|youtu\.be/)([\w-]{11})", url)
+    if match:
+        return {"thumb": f"https://i.ytimg.com/vi/{match.group(1)}/hqdefault.jpg", "short": "/shorts/" in url}
+    if re.search(r"tiktok\.com/@[^/]+/video/\d|instagram\.com/(?:[^/]+/)?reels?/[\w-]{5}", url):
+        return {"thumb": "", "short": True}
+    if re.search(r"vimeo\.com/(?:channels/\w+/)?\d+|dailymotion\.com/video/|ardmediathek\.de/video/|zdf\.de/(?:play|video)", url):
+        return {"thumb": "", "short": False}
+    return None
+
+
 def business_rows():
     """Published businesses with services, rating and latest review."""
     return snapshot.get("businesses", 60, _load_businesses)
@@ -334,8 +360,8 @@ def collect_business_hits(query_lower, words, user_lat=None, user_lng=None):
                 f"&mlon={profile.longitude}#map=16/{profile.latitude}/{profile.longitude}"
             )
             hit["route_url"] = (
-                "https://www.google.com/maps/dir/?api=1&destination="
-                f"{profile.latitude},{profile.longitude}"
+                reverse("maps_view") + f"?to={profile.latitude},{profile.longitude}&"
+                + urlencode({"name": profile.business_name})
             )
             if user_lat is not None and user_lng is not None:
                 distance = haversine_km(user_lat, user_lng, profile.latitude, profile.longitude)
@@ -355,7 +381,7 @@ def _load_web_index():
     rows = (
         SearchIndex.objects.annotate(text=Left("content", 4000))
         .defer("content")
-        .order_by("-indexed_at")[:500]
+        .order_by("-indexed_at")[:5000]
     )
     pages = []
     tokens = set()
@@ -363,8 +389,13 @@ def _load_web_index():
         document = prepare_document(row.title, [
             (row.description, 14, "Beschreibung"),
             (row.text, 3, "Inhalt"),
+            (row.keywords, 16, "Schlagwörter"),
             (row.category, 18, "Kategorie"),
             (row.domain, 8, "Domain"),
+            (row.meta.get("site_name"), 8, "Website"),
+            (row.meta.get("address"), 8, "Adresse"),
+            (row.meta.get("author"), 6, "Autor"),
+            (" ".join(row.meta.get("questions", [])), 6, "Fragen"),
         ])
         tokens |= document[2]
         row.text = (row.text or "")[:220]
@@ -377,7 +408,7 @@ def collect_web_hits(query, query_lower, words, live_results=()):
     similar = {word: similar_tokens(normalize_text(word), tokens) for word in words}
 
     hits = []
-    seen_urls = set()
+    by_url = {}
     for row, document in pages:
         score, matched, reasons = score_prepared(document, query_lower, words, similar)
         if score <= 0:
@@ -387,8 +418,9 @@ def collect_web_hits(query, query_lower, words, live_results=()):
         if row.page_rank:
             score += min(row.page_rank, 5)
 
-        seen_urls.add(row.url)
-        hits.append({
+        meta = row.meta
+        day = meta.get("modified") or meta.get("published")
+        by_url[row.url] = hit = {
             "type": "web",
             "title": row.title,
             "url": row.url,
@@ -397,21 +429,32 @@ def collect_web_hits(query, query_lower, words, live_results=()):
             "domain": row.domain,
             "verified": row.is_verified,
             "score": max(score, 1),
-            "rating": 0,
-            "reviews": 0,
-            "date": row.indexed_at.strftime("%d.%m.%Y"),
+            "rating": meta.get("rating") or 0,
+            "rating_text": f"{meta['rating']:.1f}".replace(".", ",") if meta.get("rating") else "",
+            "reviews": meta.get("reviews") or 0,
+            "price_text": f"{meta['price']:.2f}".replace(".", ",") if meta.get("price") else "",
+            "currency": {"EUR": "€", "USD": "$"}.get(meta.get("currency"), meta.get("currency", "")),
+            "site_name": meta.get("site_name", ""),
+            "author": meta.get("author", ""),
+            "date": "{2}.{1}.{0}".format(*day.split("-")) if day else row.indexed_at.strftime("%d.%m.%Y"),
             "sort_ts": row.indexed_at.timestamp(),
             "has_location": False,
             "matched_terms": sorted(matched),
             "match_reasons": reasons[:3],
-        })
+            "special": "news" if meta.get("news") else "",
+            "images": [meta["image"]] if meta.get("image") else [],
+            "favicon": meta.get("favicon") or (f"https://{row.domain}/favicon.ico" if row.domain else ""),
+        }
+        hits.append(hit)
 
     for index, item in enumerate(live_results):
         url = (item.get("url") or "").strip()
-        if not url or url in seen_urls:
+        if not url:
             continue
-        seen_urls.add(url)
-        hits.append({
+        if url in by_url:
+            by_url[url]["images"] = by_url[url]["images"] or item.get("images") or []
+            continue
+        by_url[url] = hit = {
             "type": "web",
             "title": item.get("title") or item.get("domain") or url,
             "url": url,
@@ -419,7 +462,7 @@ def collect_web_hits(query, query_lower, words, live_results=()):
             "category": "Web",
             "domain": item.get("domain") or "",
             "verified": False,
-            "score": 95 - index * 2,
+            "score": max(95 - index * 1.5, 1),
             "rating": 0,
             "reviews": 0,
             "date": item.get("age") or "Live",
@@ -428,8 +471,16 @@ def collect_web_hits(query, query_lower, words, live_results=()):
             "provider": item.get("provider") or "Live-Web",
             "matched_terms": [],
             "match_reasons": ["Live-Websuche"],
-        })
+            "images": item.get("images") or [],
+            "favicon": item.get("favicon") or "",
+        }
+        hits.append(hit)
 
+    for hit in hits:
+        hit["video"] = video_info(hit["url"])
+        thumb = hit["video"] and (hit["video"]["thumb"] or next(iter(hit["images"]), ""))
+        if thumb:
+            hit["video"]["thumb"] = thumb
     return hits
 
 
@@ -509,21 +560,42 @@ def collect_news_hits(query_lower, words):
     return hits
 
 
-def collect_hits(query, user_lat=None, user_lng=None, live=True):
+def collect_hits(query, user_lat=None, user_lng=None, live=True, batches=1, special=""):
+    """special: key of SPECIAL_SITES; the live results then come from these websites only."""
     query_lower = normalize_text(query)
     words = query_words(query)
     if not words:
         return []
     pending = None
     if live and live_search.is_configured():
-        pending = _live_pool.submit(live_search.search_web, query, count=10)
+        if special:
+            pending = _live_pool.submit(live_search.search_web, query, 20, only=SPECIAL_SITES[special])
+        else:
+            pending = _live_pool.submit(live_search.search_batches, query, batches=batches)
     business_hits = collect_business_hits(query_lower, words, user_lat, user_lng)
     product_hits = collect_product_hits(query_lower, words)
     hits = collect_web_hits(query, query_lower, words, pending.result() if pending else [])
+    for hit in hits:
+        if special and hit.get("provider"):
+            hit["special"] = special
     hits.extend(business_hits)
     hits.extend(product_hits)
     hits.extend(collect_news_hits(query_lower, words))
     return hits
+
+
+def collect_images(hits):
+    """Pictures of the web hits: first one per page, then the second ones and so on."""
+    images = []
+    seen = set()
+    web = [hit for hit in hits if hit.get("images")]
+    for position in range(max((len(hit["images"]) for hit in web), default=0)):
+        for hit in web:
+            url = hit["images"][position] if position < len(hit["images"]) else ""
+            if url and url not in seen:
+                seen.add(url)
+                images.append({"src": url, "title": hit["title"], "page": hit["url"], "domain": hit["domain"]})
+    return images
 
 
 def build_ai_answer(query, hits, business_hit, business_hits=None):

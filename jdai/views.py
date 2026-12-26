@@ -33,7 +33,7 @@ def _stream(generator):
     return response
 
 
-def _rate_limited(request):
+def _rate_limited(request, task=""):
     if request.user.is_authenticated:
         who, limit = f"u{request.user.pk}", settings.AI_RATE_LIMIT_USER
     else:
@@ -41,6 +41,9 @@ def _rate_limited(request):
         address = forwarded.split(",")[0].strip() or request.META.get("REMOTE_ADDR", "")
         who, limit = hashlib.sha256(address.encode()).hexdigest()[:24], settings.AI_RATE_LIMIT_ANON
     key = f"jdai:rate:{who}"
+    if task == "search":
+        # Every search asks for an answer, so it must not use up the limit of the chat.
+        key, limit = f"{key}:search", limit * 3
     if cache.add(key, 1, 3600):
         return False
     try:
@@ -176,7 +179,7 @@ def delete_chat(request, session_id):
     return redirect("jdai_home")
 
 
-def _search_answer(query):
+def _search_answer(query, context):
     from search import engine
 
     key = "jdai:search:" + hashlib.sha256(query.lower().encode()).hexdigest()
@@ -184,17 +187,18 @@ def _search_answer(query):
     if cached:
         return iter([_line(sources=cached["sources"]), _line(t=cached["text"]), _line(done=True)])
 
-    hits = sorted(engine.collect_hits(query), key=lambda hit: hit["score"], reverse=True)[:6]
-    if not hits:
-        return None
-    sources = prompts.public_sources(hits)
+    found = prompts.unpack_search(query, context)
+    if found is None:
+        hits = sorted(engine.collect_hits(query), key=lambda hit: hit["score"], reverse=True)[:8]
+        found = {"text": prompts.describe_hits(hits), "sources": prompts.public_sources(hits)}
+    sources = found["sources"]
 
     def remember(text, finished):
         if finished:
             cache.set(key, {"text": text, "sources": sources}, 1800)
 
     return _answer(
-        prompts.search_messages(query, hits), sources, on_finish=remember, temperature=0.2, max_tokens=350
+        prompts.search_messages(query, found["text"]), sources, on_finish=remember, temperature=0.2, max_tokens=500
     )
 
 
@@ -214,12 +218,11 @@ def assist(request, task):
     source, target = request.POST.get("source", "auto"), request.POST.get("target", "en")
     if task == "translate" and target not in prompts.LANGUAGES:
         return _error("Diese Sprache wird nicht unterstützt.")
-    if _rate_limited(request):
+    if _rate_limited(request, task):
         return _error("Zu viele Anfragen. Bitte versuche es später noch einmal.", 429)
 
     if task == "search":
-        stream = _search_answer(text[:300])
-        return _stream(stream) if stream else _error("Keine Treffer für diese Suche.", 404)
+        return _stream(_search_answer(text[:300], request.POST.get("context", "")))
     if task == "translate":
         return _stream(_answer(
             prompts.translate_messages(text, source, target), temperature=0.2, max_tokens=2500

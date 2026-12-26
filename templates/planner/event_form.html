@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% block title %}{% if event %}Termin bearbeiten{% else %}Neuer Termin{% endif %} – JDS Planer{% endblock %}{% block content %}
+{% extends "base.html" %}{% block title %}{% if event %}Termin bearbeiten{% else %}Neuer Termin{% endif %} – JDS Kalender{% endblock %}{% block content %}
 <div class="ios-form-page"><h2>{% if event %}Termin bearbeiten{% else %}Neuer Termin{% endif %}</h2>
     {% if error %}<div class="alert bad">{{ error }}</div>{% endif %}
     <div class="ios-card"><form method="POST">{% csrf_token %}
@@ -8,6 +8,8 @@
             <div class="ios-input-group ios-flex-1"><label for="e">Ende</label><input id="e" type="datetime-local" name="end_time" class="ios-input" value="{{ form.end }}" required></div>
         </div>
         <label class="check"><input type="checkbox" name="all_day"{% if form.all_day %} checked{% endif %}> Ganztägig</label>
+        <div class="ios-form-row"><div class="ios-input-group ios-flex-1"><label for="r">Wiederholen</label><select id="r" name="repeat" class="ios-input">{% for key,label in repeats %}<option value="{{ key }}"{% if form.repeat == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+            <div class="ios-input-group ios-flex-1"><label for="u">Bis (optional)</label><input id="u" type="date" name="repeat_until" class="ios-input" value="{{ form.repeat_until|date:'Y-m-d' }}"></div></div>
         <div class="ios-input-group"><label for="l">Ort (optional)</label><input id="l" type="text" name="location" class="ios-input" value="{{ form.location }}" maxlength="500"></div>
         <div class="ios-input-group"><label for="d">Beschreibung (optional)</label><textarea id="d" name="description" class="ios-input" rows="3">{{ form.description }}</textarea></div>
         <div class="ios-input-group"><label for="c">Farbe</label><input id="c" type="color" name="color" class="color-in" value="{{ form.color|default:'#007aff' }}"></div>

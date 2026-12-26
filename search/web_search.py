@@ -18,6 +18,7 @@ def _clean_snippet(value):
     value = re.sub(r"!?\[([^\[\]]*)\]\([^()\s]*\)", r"\1", value)  # links and images
     value = re.sub(r"^\s*[-*+>](?=\s)", " ", value, flags=re.M)
     value = re.sub(r"(^|\s)(#{1,6}|\|)(?=\s)", " ", value)
+    value = re.sub(r"\|?(\s*:?-{3,}:?\s*\|)+", " ", value)  # line below a table header
     value = re.sub(r"\*\*|__|`", "", value)
     return " ".join(value.split())[:500]
 
@@ -34,10 +35,27 @@ def _readable(result, query):
     return bool(re.search(foreign, query)) or len(re.findall(foreign, result["title"] + result["description"])) < 20
 
 
-def _brave_search(query, count):
+def _secure(url):
+    """Only https: the browser would block or warn about anything else."""
+    return url if isinstance(url, str) and url.startswith("https://") and len(url) < 1000 else ""
+
+
+def _pictures(values):
+    """Usable picture addresses of a page, without logos and other decoration."""
+    found = {}
+    for value in values or []:
+        url = _secure(value.get("url") if isinstance(value, dict) else value)
+        path = urlparse(url).path.lower()
+        if path and not re.search(r"\.(svg|ico)$|logo|icon|sprite|pixel|avatar|badge|banner|placeholder|blank", path):
+            found.setdefault(path, url)
+    return list(found.values())[:6]
+
+
+def _brave_search(query, count, batch=0, exclude=(), only=()):
     params = {
-        "q": query,
+        "q": query + (" " + " OR ".join(f"site:{domain}" for domain in only) if only else ""),
         "count": min(max(count, 1), 20),
+        "offset": batch,
         "country": getattr(settings, "BRAVE_SEARCH_COUNTRY", "DE"),
         "search_lang": getattr(settings, "BRAVE_SEARCH_LANG", "de"),
         "ui_lang": "de-DE",
@@ -69,17 +87,21 @@ def _brave_search(query, count):
             "domain": urlparse(url).netloc.lower(),
             "age": _date(item.get("age")),
             "provider": "Brave",
+            "images": _pictures([(item.get("thumbnail") or {}).get("src")]),
+            "favicon": _secure((item.get("meta_url") or {}).get("favicon")),
         })
     return results
 
 
-def _exa_search(query, count):
+def _exa_search(query, count, batch=0, exclude=(), only=()):
     response = requests.post(
         getattr(settings, "EXA_SEARCH_ENDPOINT", "https://api.exa.ai/search"),
         json={
             "query": query,
             "numResults": min(max(count, 1), 20),
             "userLocation": "DE",
+            **({"excludeDomains": list(exclude)} if exclude else {}),
+            **({"includeDomains": list(only)} if only else {}),
             "contents": {"text": {"maxCharacters": 500}},
         },
         headers={
@@ -103,15 +125,19 @@ def _exa_search(query, count):
             "domain": urlparse(url).netloc.lower(),
             "age": _date(item.get("publishedDate")),
             "provider": "Exa",
+            "images": _pictures([item.get("image")]),
+            "favicon": _secure(item.get("favicon")),
         })
     return results
 
 
-def _tavily_search(query, count):
+def _tavily_search(query, count, batch=0, exclude=(), only=()):
     response = requests.post(
         "https://api.tavily.com/search",
         json={"query": query[:400], "max_results": min(max(count, 1), 20), "search_depth": "basic",
-              "country": "germany"},
+              "country": "germany", "include_images": True, "include_favicon": True,
+              **({"exclude_domains": list(exclude)} if exclude else {}),
+              **({"include_domains": list(only)} if only else {})},
         headers={"Authorization": f"Bearer {settings.TAVILY_API_KEY}"},
         timeout=settings.WEB_SEARCH_TIMEOUT,
     )
@@ -129,6 +155,8 @@ def _tavily_search(query, count):
             "domain": urlparse(url).netloc.lower(),
             "age": "",
             "provider": "Tavily",
+            "images": _pictures(item.get("images")),
+            "favicon": _secure(item.get("favicon")),
         })
     return results
 
@@ -152,14 +180,28 @@ def is_configured():
     return bool(configured())
 
 
-def search_web(query, count=10):
-    """Return live web results, or [] when no provider is configured or all calls fail."""
+def search_batches(query, count=20, batches=1):
+    """Live web results of several calls; every further call leaves out the domains already found."""
+    results = []
+    for batch in range(batches):
+        found = search_web(query, count, batch, sorted({item["domain"] for item in results})[:100])
+        if not found:
+            break
+        results += found
+    return results
+
+
+def search_web(query, count=10, batch=0, exclude=(), only=()):
+    """Return live web results, or [] when no provider is configured or all calls fail.
+
+    only: domains to search in.
+    """
     query = (query or "").strip()
     if not query or not is_configured():
         return []
 
     cache_key = "jds:web-search:" + hashlib.sha256(
-        f"{settings.BRAVE_SEARCH_LANG}:{count}:{query.lower()}".encode()
+        f"{settings.BRAVE_SEARCH_LANG}:{count}:{batch}:{','.join(only)}:{query.lower()}".encode()
     ).hexdigest()
     cached = cache.get(cache_key)
     if cached is not None:
@@ -171,7 +213,7 @@ def search_web(query, count=10):
         if cache.get(pause):
             continue
         try:
-            results = [item for item in search[provider](query, count) if _readable(item, query)]
+            results = [item for item in search[provider](query, count, batch, exclude, only) if _readable(item, query)]
         except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError) as exc:
             # No query in the log: it is personal data.
             code = getattr(getattr(exc, "response", None), "status_code", "")
