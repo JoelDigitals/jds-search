@@ -4,8 +4,10 @@ Every server process has its own copy. Changes made in the same process show up 
 changes from elsewhere after the lifetime of the entry.
 """
 import logging
+import sys
 import threading
 import time
+import traceback
 
 from django.conf import settings
 from django.db import connections
@@ -30,6 +32,7 @@ _versions = {}  # key: number of invalidations
 _refreshing = set()
 _build_locks = {}
 _lock = threading.Lock()
+LOCK_WAIT = 5  # seconds to wait for another thread that is loading the same data
 
 
 def get(key, ttl, build, stale=0):
@@ -47,11 +50,28 @@ def get(key, ttl, build, stale=0):
         return entry[1]
     with _lock:
         build_lock = _build_locks.setdefault(key, threading.Lock())
-    with build_lock:
+    locked = build_lock.acquire(timeout=LOCK_WAIT)
+    try:
         entry = _entries.get(key)
         if entry and time.monotonic() < entry[0]:
             return entry[1]
+        if not locked:
+            # The other thread may hang for good: do not wait for it, and show in the log where it is.
+            if entry:
+                return entry[1]
+            logger.error("Loading the search data %s takes too long.\n%s", key, _stacks())
         return _store(key, ttl, build)
+    finally:
+        if locked:
+            build_lock.release()
+
+
+def _stacks():
+    names = {thread.ident: thread.name for thread in threading.enumerate()}
+    return "\n".join(
+        f"{names.get(ident, ident)}:\n" + "".join(traceback.format_stack(frame)[-12:])
+        for ident, frame in sys._current_frames().items()
+    )
 
 
 def _store(key, ttl, build):

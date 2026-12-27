@@ -85,6 +85,15 @@ class StoreTests(SimpleTestCase):
             self.assertEqual(snapshot.get("t", 60, lambda: "new"), "new")
             self.assertEqual(snapshot.get("t", 60, lambda: "newer"), "new")
 
+    def test_a_search_does_not_wait_for_a_loader_that_hangs(self):
+        with override_settings(SEARCH_SNAPSHOTS=True), mock.patch.object(snapshot, "LOCK_WAIT", 0.05):
+            self.addCleanup(snapshot.clear, "h")
+            lock = snapshot._build_locks.setdefault("h", snapshot.threading.Lock())
+            lock.acquire()
+            self.addCleanup(lock.release)
+            with self.assertLogs("search.snapshot", "ERROR"):
+                self.assertEqual(snapshot.get("h", 60, lambda: "loaded"), "loaded")
+
     def test_shortcut_finds_the_same_misspellings(self):
         tokens = ["fahrrad", "fahrad", "farrad", "fahrraeder", "pizzeria", "pizeria", "restaurant", "resturant", "ab"]
         for word in ("fahrrad", "pizzeria", "restaurnat"):
