@@ -19,8 +19,8 @@ android {
         applicationId = "com.joeldigitals.jdsmaps"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.0 BETA 1.0"
     }
     buildFeatures { buildConfig = true }
 
@@ -39,4 +39,20 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("webapp"))
+}
+
+// Page and scripts are the ones of the website, so that both stay the same.
+val webApp by tasks.registering(Sync::class) {
+    val project = rootDir.parentFile
+    from(project.resolve("static/js")) { include("jds.js", "maps.js", "maps-style.js", "voice.js") }
+    from(project.resolve("static/css/style.css"))
+    from(project.resolve("templates/partials")) { include("icons.html", "maps-bar.html", "maps-body.html") }
+    into(layout.buildDirectory.dir("webapp/app"))
+}
+tasks.named("preBuild") { dependsOn(webApp) }
+
+dependencies {
+    // Routing without internet: https://github.com/abrensch/brouter (MIT)
+    implementation(files("libs/brouter-1.7.11-ro.jar"))
 }

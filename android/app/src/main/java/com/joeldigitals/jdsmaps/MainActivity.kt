@@ -11,32 +11,26 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
-import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.TextView
 
-/** JDS Maps of the website with the things only an app can do: voice, position in the background, links from other apps. */
+/** JDS Maps as an app of its own: the page, the map and the routes come from the phone (AppPages), voice and position from Android. */
 class MainActivity : Activity() {
     private lateinit var web: WebView
-    private lateinit var offline: View
+    private lateinit var pages: AppPages
     private lateinit var speaker: Speaker
-    private var home = "https://jds-search.de/search/maps/"
+    private var home = "https://jds-search.de/app/"
     private var askLocation: (() -> Unit)? = null
-    private var failed = false
     @Volatile private var navigating = false
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -44,8 +38,8 @@ class MainActivity : Activity() {
         super.onCreate(state)
         if (BuildConfig.DEBUG) intent.getStringExtra("home")?.let { home = it }
         speaker = Speaker(this)
+        pages = AppPages(applicationContext, Uri.parse(home))
         web = WebView(this).apply {
-            setBackgroundColor(getColor(R.color.ground))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
@@ -57,10 +51,8 @@ class MainActivity : Activity() {
             webViewClient = Pages()
             webChromeClient = Chrome()
         }
-        offline = offlineView()
         val root = FrameLayout(this)
-        root.setBackgroundColor(getColor(R.color.ground))
-        root.addView(web); root.addView(offline)
+        root.addView(web)
         root.setOnApplyWindowInsetsListener { view, insets ->
             if (Build.VERSION.SDK_INT >= 30) {
                 val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
@@ -85,7 +77,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         stopService(Intent(this, NavigationService::class.java))
-        speaker.close(); web.destroy()
+        speaker.close(); web.destroy(); pages.close()
         super.onDestroy()
     }
 
@@ -94,10 +86,8 @@ class MainActivity : Activity() {
 
     /** Maps closes its own panels first. */
     private fun back() = web.evaluateJavascript("!!(window.jdsBack && jdsBack())") { handled ->
-        if (handled != "true") { if (web.canGoBack() && !onMaps(web.url)) web.goBack() else moveTaskToBack(true) }
+        if (handled != "true") moveTaskToBack(true)
     }
-
-    private fun onMaps(url: String?) = url?.let { Uri.parse(it).path } == Uri.parse(home).path
 
     /** geo:48.1,11.5?q=48.1,11.5(Name), geo:0,0?q=Address and google.navigation:q=Address */
     private fun address(intent: Intent): String {
@@ -125,6 +115,9 @@ class MainActivity : Activity() {
     private fun decode(text: String) = Uri.decode(text.replace("+", " "))
 
     private fun colorBars() {
+        val ground = getColor(R.color.ground)
+        web.setBackgroundColor(ground)
+        (web.parent as? View)?.setBackgroundColor(ground)
         val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         if (Build.VERSION.SDK_INT >= 30) {
             val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
@@ -132,36 +125,18 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun offlineView(): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER
-        setBackgroundColor(getColor(R.color.ground))
-        visibility = View.GONE
-        addView(TextView(context).apply {
-            setText(R.string.offline); textSize = 17f; gravity = Gravity.CENTER
-            setTextColor(getColor(R.color.ink)); setPadding(48, 0, 48, 48)
-        })
-        addView(Button(context).apply { setText(R.string.retry); setOnClickListener { web.reload() } },
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-    }
-
     private inner class Pages : WebViewClient() {
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = pages.answer(request)
+
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            val url = request.url
-            // Only JDS itself stays here, so that no other page can reach the bridge.
-            if (url.scheme == Uri.parse(home).scheme && url.host == Uri.parse(home).host) return false
+            val url = request.url; val own = Uri.parse(home)
+            // Only the map itself opens here; everything else goes to the browser and never reaches the bridge.
+            if (url.scheme == own.scheme && url.authority == own.authority && url.path == own.path) return false
             if (url.scheme !in listOf("https", "http", "tel", "mailto", "geo")) return true
-            try { startActivity(Intent(if (url.scheme == "tel") Intent.ACTION_DIAL else Intent.ACTION_VIEW, url)) } catch (e: ActivityNotFoundException) { return true }
+            try { startActivity(Intent(if (url.scheme == "tel") Intent.ACTION_DIAL else Intent.ACTION_VIEW, url)) } catch (e: ActivityNotFoundException) { /* no app for it */ }
             return true
         }
-        override fun onPageStarted(view: WebView, url: String?, icon: Bitmap?) { failed = false; bridgeNavigation(false) }
-        override fun onPageFinished(view: WebView, url: String?) {
-            offline.visibility = if (failed) View.VISIBLE else View.GONE
-            CookieManager.getInstance().flush()
-        }
-        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-            if (request.isForMainFrame) { failed = true; offline.visibility = View.VISIBLE }
-        }
+        override fun onPageStarted(view: WebView, url: String?, icon: Bitmap?) = bridgeNavigation(false)
     }
 
     private inner class Chrome : WebChromeClient() {
@@ -206,6 +181,7 @@ class MainActivity : Activity() {
     /** Called by static/js/maps.js as window.JDSApp. */
     private inner class Bridge {
         @JavascriptInterface fun speak(text: String) = runOnUiThread { speaker.speak(text.take(500)) }
+        @JavascriptInterface fun keep(businesses: String) = pages.keepBusinesses(businesses)
         @JavascriptInterface fun hush() = runOnUiThread { speaker.hush() }
         @JavascriptInterface fun duck(on: Boolean) = runOnUiThread { speaker.duck(on) }
         @JavascriptInterface fun navigation(on: Boolean) = runOnUiThread { bridgeNavigation(on) }

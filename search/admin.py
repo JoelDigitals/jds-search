@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import SearchIndex, SearchQuery, AdCampaign, DomainVerification, CrawlQueue, CrawlLog, Wallet
+from .models import SearchIndex, SearchQuery, AdCampaign, DomainVerification, CrawlQueue, CrawlLog, RoadReport, Wallet
 
 
 @admin.register(Wallet)
@@ -57,3 +57,10 @@ class SearchQueryAdmin(admin.ModelAdmin):
 class AdCampaignAdmin(admin.ModelAdmin):
     list_display = ["title", "advertiser", "clicks", "impressions", "is_active"]
     list_filter = ["is_active"]
+
+
+@admin.register(RoadReport)
+class RoadReportAdmin(admin.ModelAdmin):
+    list_display = ["kind", "latitude", "longitude", "confirmations", "denials", "seen_at", "expires_at"]
+    list_filter = ["kind"]
+    list_per_page = 50

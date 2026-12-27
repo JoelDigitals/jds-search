@@ -1,7 +1,5 @@
 <resources>
     <string name="app_name">JDS Maps</string>
-    <string name="offline">JDS Maps ist gerade nicht erreichbar.\nPrüfe deine Internetverbindung.</string>
-    <string name="retry">Erneut versuchen</string>
     <string name="navigation">Navigation</string>
     <string name="navigation_running">Navigation läuft</string>
 </resources>

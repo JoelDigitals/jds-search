@@ -19,6 +19,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
+from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
 from core.news_data import NEWS_ARTICLES
@@ -30,7 +31,7 @@ from jdai.views import _rate_limited
 from marketplace.models import Product
 from present.models import BusinessProfile, BusinessReview, city_from_address
 from . import ads as ad_tools
-from . import crawler, engine, metadata, snapshot
+from . import crawler, engine, metadata, reports, snapshot
 from .models import AdCampaign, DomainVerification, SearchIndex, SearchQuery, Wallet
 
 PAGE_SIZE = 10
@@ -1257,32 +1258,15 @@ def ad_click(request, ad_id):
     return HttpResponseRedirect(ad.target_url)
 
 
-def maps_view(request):
-    query = request.GET.get("q", "").strip()
-    category = request.GET.get("cat", "").strip()
-    open_only = request.GET.get("open") == "1"
-
-    try:
-        min_rating = float(request.GET.get("rating", "0") or 0)
-    except (TypeError, ValueError):
-        min_rating = 0
-    if min_rating not in (0, 3, 4, 4.5):
-        min_rating = 0
-
-    sort = request.GET.get("sort", "recommended")
-    if sort not in ("recommended", "rating", "distance", "name"):
-        sort = "recommended"
-
+def map_businesses():
+    """All businesses with a position, for the map."""
     rows = sorted(
         (p for p in engine.business_rows() if p.latitude is not None and p.longitude is not None),
         key=lambda p: p.business_name.lower(),
     )
 
     businesses = []
-    category_counter = Counter()
     for profile in rows:
-        if profile.category:
-            category_counter[profile.category] += 1
         rating = profile.avg_rating or 0
         services = list(profile.services.all())
         open_now = profile.is_open_now()
@@ -1291,6 +1275,7 @@ def maps_view(request):
             "name": profile.business_name,
             "url": reverse("present_profile", args=[profile.user.username]),
             "category": profile.category or "Unternehmen",
+            "category_name": profile.category,
             "address": profile.address,
             "city": profile.city,
             "phone": profile.phone,
@@ -1311,7 +1296,32 @@ def maps_view(request):
             "lat": profile.latitude,
             "lng": profile.longitude,
         })
+    return businesses
 
+
+def map_data(request):
+    """The businesses for the Android app, which brings its own page."""
+    return JsonResponse({"businesses": map_businesses()})
+
+
+def maps_view(request):
+    query = request.GET.get("q", "").strip()
+    category = request.GET.get("cat", "").strip()
+    open_only = request.GET.get("open") == "1"
+
+    try:
+        min_rating = float(request.GET.get("rating", "0") or 0)
+    except (TypeError, ValueError):
+        min_rating = 0
+    if min_rating not in (0, 3, 4, 4.5):
+        min_rating = 0
+
+    sort = request.GET.get("sort", "recommended")
+    if sort not in ("recommended", "rating", "distance", "name"):
+        sort = "recommended"
+
+    businesses = map_businesses()
+    category_counter = Counter(b["category_name"] for b in businesses if b["category_name"])
     categories = [
         {"name": name, "count": count}
         for name, count in category_counter.most_common(20)
@@ -1334,6 +1344,36 @@ def maps_view(request):
             "sort": sort,
         },
     })
+
+
+@csrf_exempt  # anonymous and limited per address; the Android app has no token
+def map_reports(request):
+    """GET ?box=south,west,north,east: the reports there. POST kind, lat, lng, heading: a new one."""
+    if request.method == "POST":
+        kind = request.POST.get("kind", "")
+        lat = reports.number(request.POST.get("lat"), -90, 90)
+        lng = reports.number(request.POST.get("lng"), -180, 180)
+        heading = reports.number(request.POST.get("heading"), 0, 360)
+        if kind not in reports.LIFETIME or lat is None or lng is None:
+            return JsonResponse({"error": "Die Meldung ist unvollständig."}, status=400)
+        if reports.too_many(request):
+            return JsonResponse({"error": "Das waren viele Meldungen. Bitte warte etwas."}, status=429)
+        report = reports.add(request, kind, lat, lng, None if heading is None else round(heading) % 360)
+        return JsonResponse({"report": reports.as_dict(report)})
+    box = [reports.number(value, -180, 180) for value in request.GET.get("box", "").split(",")]
+    if len(box) != 4 or None in box:
+        return JsonResponse({"error": "Der Kartenausschnitt fehlt."}, status=400)
+    return JsonResponse({"reports": reports.inside(*box)})
+
+
+@csrf_exempt
+@require_POST
+def map_report_vote(request, pk):
+    report = get_object_or_404(reports.active(), pk=pk)
+    if reports.too_many(request):
+        return JsonResponse({"error": "Das waren viele Meldungen. Bitte warte etwas."}, status=429)
+    report = reports.vote(request, report, request.POST.get("there") == "1")
+    return JsonResponse({"active": report.expires_at > timezone.now()})
 
 
 def privacy_view(request):

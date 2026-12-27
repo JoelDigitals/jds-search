@@ -166,3 +166,27 @@ class Wallet(models.Model):
             self.save()
             return True
         return False
+
+
+class RoadReport(models.Model):
+    """A disturbance on the road, reported by someone in JDS Maps (see reports.py)."""
+    KIND_CHOICES = [
+        ("jam", "Stau"), ("accident", "Unfall"), ("closure", "Sperrung"),
+        ("roadwork", "Baustelle"), ("hazard", "Gefahrenstelle"), ("weather", "Glätte oder Nebel"),
+    ]
+
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES)
+    latitude = models.FloatField()
+    longitude = models.FloatField()
+    heading = models.PositiveSmallIntegerField(null=True, blank=True, help_text="Fahrtrichtung in Grad, 0 = Norden")
+    confirmations = models.PositiveIntegerField(default=1)
+    denials = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    seen_at = models.DateTimeField()
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        ordering = ["-seen_at"]
+
+    def __str__(self):
+        return f"{self.get_kind_display()} ({self.latitude:.4f}, {self.longitude:.4f})"

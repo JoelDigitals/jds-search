@@ -2,11 +2,13 @@ import difflib
 from unittest import mock
 
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.utils import timezone
 
 from present.models import BusinessProfile, BusinessReview
 from . import engine, snapshot
-from .models import AdCampaign, SearchIndex
+from .models import AdCampaign, RoadReport, SearchIndex
 
 
 @override_settings(SEARCH_SNAPSHOTS=True)
@@ -167,3 +169,55 @@ class ResultPageTests(TestCase):
             _pictures([good, {"url": "https://a.de/foto.jpg"}, "http://a.de/b.jpg", "https://a.de/logo.png", None, 5]),
             [good],
         )
+
+
+class RoadReportTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def send(self, ip="1.1.1.1", **data):
+        data = {"kind": "accident", "lat": "50.9384", "lng": "6.9599", **data}
+        return self.client.post("/search/maps/reports/", data, HTTP_X_FORWARDED_FOR=ip)
+
+    def near(self):
+        return self.client.get("/search/maps/reports/?box=50.9,6.9,51,7").json()["reports"]
+
+    def test_reports_show_up_where_they_are(self):
+        self.assertEqual(self.send(heading="359.8").status_code, 200)
+        self.assertEqual([(r["kind"], r["heading"]) for r in self.near()], [("accident", 0)])
+        self.assertEqual(self.client.get("/search/maps/reports/?box=48,11,49,12").json()["reports"], [])
+
+    def test_wrong_reports_are_refused(self):
+        for data in ({"kind": "party"}, {"lat": "x"}, {"lat": "nan"}, {"lng": "500"}):
+            self.assertEqual(self.send(**data).status_code, 400)
+        self.assertEqual(self.client.get("/search/maps/reports/?box=1,2").status_code, 400)
+
+    def test_same_place_confirms_once_per_person(self):
+        self.send(); self.send(); self.send(ip="2.2.2.2", lat="50.9390")
+        self.assertEqual([r["confirmations"] for r in self.near()], [2])
+        self.send(kind="jam"); self.send(ip="3.3.3.3", lat="50.9500")
+        self.assertEqual(len(self.near()), 3)
+
+    def test_other_direction_is_another_report(self):
+        self.send(heading="10"); self.send(ip="2.2.2.2", heading="190")
+        self.assertEqual(len(self.near()), 2)
+
+    def test_two_people_end_a_report(self):
+        pk = self.send().json()["report"]["id"]
+        for ip, active in (("1.1.1.1", True), ("2.2.2.2", True), ("2.2.2.2", True), ("3.3.3.3", False)):
+            answer = self.client.post(f"/search/maps/reports/{pk}/", {"there": "0"}, HTTP_X_FORWARDED_FOR=ip)
+            self.assertEqual(answer.json()["active"], active)
+        self.assertEqual(self.near(), [])
+
+    def test_reports_expire_and_are_limited(self):
+        self.send()
+        RoadReport.objects.update(expires_at=timezone.now())
+        self.assertEqual(self.near(), [])
+        codes = [self.send(lat=str(40 + i)).status_code for i in range(13)]
+        self.assertEqual((codes[0], codes[-1]), (200, 429))
+
+    def test_the_app_reports_without_a_token(self):
+        from django.test import Client
+        app = Client(enforce_csrf_checks=True)
+        self.assertEqual(app.post("/search/maps/reports/", {"kind": "jam", "lat": "50", "lng": "7"}).status_code, 200)
+        self.assertIn("businesses", app.get("/search/maps/data/").json())

@@ -197,7 +197,7 @@
     document.querySelectorAll('form[data-app-wait]').forEach(waitForApp);
     if (!store.get('jds-ck')) document.getElementById('cbar').style.display = 'flex';
     setTimeout(function () { document.querySelectorAll('.toast.success').forEach(function (t) { t.remove(); }); }, 6000);
-    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/static/sw.js').catch(function () {});
+    if ('serviceWorker' in navigator && !window.JDSApp) navigator.serviceWorker.register('/static/sw.js').catch(function () {});
   });
 
   /* "Install as an app" appears in the apps menu when the browser offers it. */

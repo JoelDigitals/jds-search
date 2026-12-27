@@ -1,0 +1,35 @@
+<!DOCTYPE html><html lang="de" data-theme="light" class="in-app"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover">
+<title>JDS Maps</title><link rel="icon" href="data:,">
+<script>
+(function () {
+  var dark = matchMedia('(prefers-color-scheme:dark)');
+  function paint() { document.documentElement.setAttribute('data-theme', dark.matches ? 'dark' : 'light'); }
+  paint(); dark.addEventListener('change', paint);
+  try { localStorage.setItem('jds-ck', '1'); } catch (e) {}
+})();
+</script>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="vendor/leaflet.css"><link rel="stylesheet" href="vendor/MarkerCluster.css"><link rel="stylesheet" href="vendor/MarkerCluster.Default.css"><link rel="stylesheet" href="vendor/maplibre-gl.css">
+<script src="jds.js" defer></script>
+</head><body data-csrf="">
+<!--icons-->
+<header class="ios-topbar mp-top"><!--bar--></header>
+<div class="mp" data-voice="voice.js" data-transit="" data-reports="/search/maps/reports/">
+<!--body-->
+</div>
+<div id="cbar" hidden></div>
+<script type="application/json" id="maps-data">/*businesses*/</script>
+<script type="application/json" id="maps-initial">{}</script>
+<script>
+(function () {
+  /* What another app asked for; opening times of the stored businesses are not from today. */
+  var ask = new URLSearchParams(location.search), shops = document.getElementById('maps-data'), start = {};
+  ['q', 'to', 'at', 'name'].forEach(function (k) { start[k] = ask.get(k) || ''; });
+  document.getElementById('maps-initial').textContent = JSON.stringify(start);
+  try { shops.textContent = JSON.stringify(JSON.parse(shops.textContent).map(function (b) { b.open_now = null; b.today_hours = ''; return b; })); } catch (e) { shops.textContent = '[]'; }
+})();
+</script>
+<script src="vendor/leaflet.js"></script><script src="vendor/leaflet.markercluster.js"></script><script src="vendor/maplibre-gl.js"></script><script src="vendor/leaflet-maplibre-gl.js"></script>
+<script src="maps-style.js"></script><script src="maps.js" defer></script>
+</body></html>

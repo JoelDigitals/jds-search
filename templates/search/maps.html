@@ -4,30 +4,17 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"/>
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css"/>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css"/>
+<script>if (window.JDSApp) document.documentElement.classList.add('in-app')</script>
 {% endblock %}
 {% block topbar_class %}mp-top{% endblock %}{% block topbar_nav %}{% endblock %}
 {% block topbar_search %}
-<div class="mp-search"><form id="mpForm" role="search">
-    <input id="mapsSearch" type="text" placeholder="In JDS Maps suchen" aria-label="Orte, Adressen und Unternehmen suchen" autocomplete="off">
-    <button type="button" id="mpGo" aria-label="Suchen" title="Suchen"><svg class="ic"><use href="#i-search"/></svg></button>
-    <button type="button" id="mpClear" aria-label="Schließen" title="Schließen" hidden><svg class="ic"><use href="#i-x"/></svg></button>
-    <button type="button" id="mpRoute" class="go" aria-label="Route planen" title="Route planen"><svg class="ic"><use href="#i-route"/></svg></button>
-</form><div class="mp-suggest" id="mpSuggest" hidden></div></div>
-<div class="mp-chips" id="mpChips"><button type="button" id="mpSaved">★ Gemerkt</button></div>
+{% include "partials/maps-bar.html" %}
 {% endblock %}
 {% block content %}
 <h1 class="sr-only">JDS Maps</h1>
-<div class="mp" data-voice="{% static 'js/voice.js' %}" data-transit="{{ transit_url }}">
-    <div id="mm" class="mp-map"></div>
-    <aside class="mp-panel" id="mpPanel" aria-label="Orte und Routen" hidden><button type="button" class="mp-grab" id="mpGrab" aria-label="Fenster größer oder kleiner ziehen"></button><div class="mp-body" id="mpBody"></div></aside>
-    <button type="button" class="mp-area" id="mpArea" hidden><svg class="ic"><use href="#i-search"/></svg>In diesem Bereich suchen</button>
-    <button type="button" class="mp-near" id="mapsNear" aria-label="Mein Standort" title="Mein Standort"><svg class="ic"><use href="#i-locate"/></svg></button>
-    <div class="mp-layers" role="group" aria-label="Kartenansicht"><button type="button" data-layer="map">Karte</button><button type="button" data-layer="satellite">Satellit</button><button type="button" data-layer="terrain">Gelände</button></div>
-    <div class="mp-guide" id="mpNav" hidden><div class="mp-turn" id="navArrow"></div><div class="mp-say"><strong id="navDist"></strong><span id="navText"></span><small id="navWhat"></small></div><button type="button" id="navMute"></button><div class="mp-then" id="navThen"></div></div>
-    <div class="mp-speed" id="navSpeed" hidden><b>0</b><small>km/h</small></div>
-    <button type="button" class="mp-center" id="navCenter" hidden><svg class="ic"><use href="#i-locate"/></svg>Zentrieren</button>
-    <div class="mp-bar" id="mpBar" hidden><div><strong id="navLeft"></strong><span id="navInfo"></span></div><button type="button" id="navEnd">Beenden</button></div>
-    <div class="mp-toast" id="mpToast" role="status" hidden></div>
+<div class="mp" data-voice="{% static 'js/voice.js' %}" data-transit="{{ transit_url }}" data-reports="{% url 'map_reports' %}">
+    {% include "partials/maps-body.html" %}
 </div>
 {{ businesses|json_script:"maps-data" }}
 {{ initial|json_script:"maps-initial" }}
@@ -35,5 +22,8 @@
 {% block extra_js %}{% load static %}
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+<script src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>
+<script src="{% static 'js/maps-style.js' %}"></script>
 <script src="{% static 'js/maps.js' %}" defer></script>
 {% endblock %}
