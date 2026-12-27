@@ -2,7 +2,7 @@
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover">
 <meta name="theme-color" content="#f2f2f7"><meta name="description" content="{% block description %}JDS: Suche, KI-Assistent, Karten, Mail, Kalender und Marktplatz an einem Ort.{% endblock %}">
 <title>{% block title %}JDS{% endblock %}</title>
-<script>(function(){var t=null;try{t=localStorage.getItem('jds-theme')}catch(e){}if(!t)t=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})()</script>
+<script>(function(){var t=null;try{t=(document.cookie.match(/(?:^|; )jds-theme=(\w+)/)||[])[1]||localStorage.getItem('jds-theme')}catch(e){}if(!t)t=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})()</script>
 <link rel="manifest" href="{{ web_app.manifest }}"><link rel="icon" href="{% static web_app.icon %}"><link rel="apple-touch-icon" href="{% static web_app.icon %}"><meta name="apple-mobile-web-app-title" content="{{ web_app.name }}">
 <link rel="stylesheet" href="{% static 'css/style.css' %}">
 <script src="{% static 'js/jds.js' %}" defer></script>

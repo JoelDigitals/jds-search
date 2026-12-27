@@ -101,19 +101,37 @@ def receive_parsed(data):
     return count
 
 
-def can_send_outside():
+def can_send_outside(user):
+    if settings.SMTP2GO_API_KEY:
+        return user.is_superuser or bool({"*", user.username.lower()} & settings.MAIL_SENDERS)
     return bool(settings.RESEND_API_KEY or settings.EMAIL_HOST_USER)
 
 
-def _limit_reached(user):
+def daily_limit(user, account=None):
+    named = user.is_superuser or user.username.lower() in settings.MAIL_SENDERS
+    shared = settings.SMTP2GO_API_KEY and not account and not named
+    return settings.MAIL_SHARED_LIMIT if shared else settings.MAIL_DAILY_LIMIT
+
+
+def _limit_reached(user, account=None):
     """Keeps a single account from using the domain for spam."""
     key = f"mail:sent:{user.pk}:{timezone.localdate()}"
     cache.add(key, 0, 86400)
-    return cache.incr(key) > settings.MAIL_DAILY_LIMIT
+    return cache.incr(key) > daily_limit(user, account)
 
 
 def _send_outside(sender, recipient, subject, body):
-    if settings.RESEND_API_KEY:
+    if settings.SMTP2GO_API_KEY:
+        response = requests.post(
+            "https://eu-api.smtp2go.com/v3/email/send", timeout=15,
+            headers={"X-Smtp2go-Api-Key": settings.SMTP2GO_API_KEY},
+            json={"sender": sender, "to": [recipient], "subject": subject, "text_body": body or " "},
+        )
+        response.raise_for_status()
+        # A refused recipient is also answered with 200.
+        if response.json().get("data", {}).get("succeeded") != 1:
+            raise requests.RequestException("SMTP2GO did not accept the mail", response=response)
+    elif settings.RESEND_API_KEY:
         response = requests.post(
             "https://api.resend.com/emails", timeout=15,
             headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}"},
@@ -134,17 +152,17 @@ def send(user, recipient, subject, body, account=None):
         if receive(sender, recipient, subject, body) is None:
             problem = f"Die Adresse {recipient} gibt es bei JDS nicht."
     elif account:
-        if _limit_reached(user):
-            problem = f"Du hast heute schon {settings.MAIL_DAILY_LIMIT} Mails nach außen gesendet."
+        if _limit_reached(user, account):
+            problem = f"Du hast heute schon {daily_limit(user, account)} Mails nach außen gesendet."
         else:
             try:
                 accounts.send(account, recipient, subject, body)
             except accounts.AccountError as exc:
                 problem = str(exc)
-    elif not can_send_outside():
-        problem = "Der Versand an externe Adressen ist noch nicht eingerichtet."
+    elif not can_send_outside(user):
+        problem = "Mit deiner JDS-Adresse erreichst du nur @jds-search.de. Verbinde für andere Empfänger ein eigenes Postfach."
     elif _limit_reached(user):
-        problem = f"Du hast heute schon {settings.MAIL_DAILY_LIMIT} Mails nach außen gesendet."
+        problem = f"Du hast heute schon {daily_limit(user)} Mails nach außen gesendet."
     else:
         try:
             _send_outside(sender, recipient, subject, body)

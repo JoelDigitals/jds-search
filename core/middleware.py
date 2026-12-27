@@ -55,6 +55,11 @@ RESERVED = {config["prefix"].split("/")[1] for config in SUBDOMAIN_CONFIG.values
 # Shown on settings.AUTH_HOST, whatever page asked for them.
 AUTH_PATHS = ("/login/", "/register/", "/password/", "/oauth/authorize/")
 LINKS = re.compile(r'((?:href|action|data-post|data-next)=")(/[^"]*)')
+# Links a visitor clicks. Forms and scripts stay on the page's own address.
+ANCHORS = re.compile(r'(<a\s(?:[^>]*?\s)?href=")(/[^"]*)')
+# /search/maps/ belongs to Maps, not to the search: the longest path decides.
+SERVICES = sorted(((config["prefix"], name) for name, config in SUBDOMAIN_CONFIG.items() if "prefix" in config),
+                  key=lambda service: -len(service[0]))
 
 
 def _exists(path):
@@ -74,6 +79,21 @@ def short_path(path, prefix):
     rest = path[len(prefix):]
     name = re.split(r"[/?#]", rest, maxsplit=1)[0]
     return path if name and name in RESERVED else "/" + rest
+
+
+def service_address(path, request, subdomain):
+    """/mail/compose/ -> https://mail.jds-search.de/compose/, for links from one JDS service to another."""
+    for prefix, name in SERVICES:
+        if path.startswith(prefix):
+            short = short_path(path, prefix)
+            if name == subdomain or short == path or not {name, "*"} & settings.SUBDOMAIN_LINKS:
+                break
+            host = request.get_host().lower()
+            base = next((known for known in BASE_DOMAINS if re.search(rf"(^|\.){re.escape(known)}(:\d+)?$", host)), None)
+            if not base:
+                break
+            return f"{request.scheme}://{name}.{host[host.rindex(base):]}/{short.lstrip('/')}"
+    return path
 
 
 def auth_address(request, prefix):
@@ -130,7 +150,7 @@ class SubdomainRoutingMiddleware:
             if not request.path.startswith((*SHARED_PATHS, "/profile/")):
                 return redirect(f"{request.scheme}://{request.get_host()[len('auth.'):]}{request.get_full_path()}")
         if not prefix or request.path.startswith(SHARED_PATHS):
-            return self.shorten(self.get_response(request), prefix)
+            return self.shorten(self.get_response(request), prefix, request)
 
         if request.path.startswith(prefix):
             short = short_path(request.get_full_path(), prefix)
@@ -145,17 +165,21 @@ class SubdomainRoutingMiddleware:
                 main_host = request.get_host()[len(subdomain) + 1:]
                 return redirect(f"{request.scheme}://{main_host}{request.get_full_path()}")
             request.path = request.path_info = inside
-        return self.shorten(self.get_response(request), prefix)
+        return self.shorten(self.get_response(request), prefix, request)
 
     @staticmethod
-    def shorten(response, prefix):
-        if not prefix:
-            return response
-        if "Location" in response:
+    def shorten(response, prefix, request):
+        if prefix and "Location" in response:
             response["Location"] = short_path(response["Location"], prefix)
-        if not response.streaming and response.get("Content-Type", "").startswith("text/html"):
-            text = response.content.decode(response.charset)
-            response.content = LINKS.sub(lambda m: m[1] + short_path(m[2], prefix), text).encode(response.charset)
-            if "Content-Length" in response:
-                response["Content-Length"] = str(len(response.content))
+        if not (prefix or settings.SUBDOMAIN_LINKS) or response.streaming \
+                or not response.get("Content-Type", "").startswith("text/html"):
+            return response
+        text = response.content.decode(response.charset)
+        if settings.SUBDOMAIN_LINKS:
+            text = ANCHORS.sub(lambda m: m[1] + service_address(m[2], request, request.jds_subdomain), text)
+        if prefix:
+            text = LINKS.sub(lambda m: m[1] + short_path(m[2], prefix), text)
+        response.content = text.encode(response.charset)
+        if "Content-Length" in response:
+            response["Content-Length"] = str(len(response.content))
         return response

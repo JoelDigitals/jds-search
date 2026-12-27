@@ -100,6 +100,30 @@ class PageTests(JDSTestCase):
         self.client.logout()
         self.assertIn("/login/?next=/mail/compose/", get("mail", "/compose/")["Location"])
 
+    @override_settings(ALLOWED_HOSTS=["*"], SUBDOMAIN_LINKS={"*"})
+    def test_links_lead_to_the_subdomains(self):
+        def get(host, path="/"):
+            return self.client.get(path, headers={"host": host})
+
+        names = {"maps", "mail", "planner", "notes", "marketplace", "present", "translate", "news", "jdai", "search",
+                 "insights", "ads"}
+        for host in ("jds-search.de", "mail.jds-search.de", "maps.jds-search.de"):
+            page = get(host)
+            for name in names - {host.split(".")[0]}:
+                with self.subTest(host, link=name):
+                    self.assertContains(page, f'href="http://{name}.jds-search.de/"')
+        page = get("jds-search.de")
+        self.assertContains(page, 'action="/search/"')  # forms stay
+        self.assertContains(page, 'href="/profile/"')
+        self.assertContains(get("mail.jds-search.de"), 'href="/compose/"')
+        self.assertContains(get("mail.jds-search.de"), 'href="/profile/"')
+        self.assertContains(get("mail.lvh.me:8000"), 'href="http://maps.lvh.me:8000/"')
+        # Unknown addresses such as onrender.com have no subdomains of ours.
+        self.assertContains(get("jds-search.onrender.com"), 'href="/mail/"')
+        with override_settings(SUBDOMAIN_LINKS={"maps"}):
+            page = get("jds-search.de")
+            self.assertContains(page, 'href="http://maps.jds-search.de/"')
+            self.assertContains(page, 'href="/mail/"')
 
     @override_settings(JDS_PROXY_KEY="k1")
     def test_cloudflare_worker(self):
@@ -307,6 +331,28 @@ class MailTests(JDSTestCase):
         self.assertEqual(post.call_count, 1)
         self.assertEqual(post.call_args.kwargs["json"]["from"], "mia@jds-search.de")
         self.assertEqual(sorted(Email.objects.values_list("folder", flat=True)), ["draft", "sent"])
+
+    @override_settings(SMTP2GO_API_KEY="k", MAIL_SENDERS={"mia"})
+    def test_mail_to_the_outside_with_smtp2go(self):
+        def send(succeeded=1):
+            with patch("mail_app.delivery.requests.post") as post:
+                post.return_value.json.return_value = {"data": {"succeeded": succeeded}}
+                self.client.post("/mail/compose/", {"to": "x@gmx.de", "subject": "Hi", "body": "Text"})
+            return post
+
+        post = send()
+        self.assertEqual(post.call_args.kwargs["json"], {
+            "sender": "mia@jds-search.de", "to": ["x@gmx.de"], "subject": "Hi", "text_body": "Text"})
+        self.assertEqual(Email.objects.get().folder, "sent")
+        send(succeeded=0)  # answered with 200, but refused
+        self.assertEqual(Email.objects.filter(folder="draft").count(), 1)
+        self.assertNotContains(self.client.get("/mail/compose/"), "verbinde ein eigenes Postfach")
+        with override_settings(MAIL_SENDERS={"*"}, MAIL_SHARED_LIMIT=3):  # everyone, but fewer each
+            self.assertTrue(send().called)
+            self.assertFalse(send().called)
+        with override_settings(MAIL_SENDERS=set()):
+            self.assertFalse(send().called)
+            self.assertContains(self.client.get("/mail/compose/"), "verbinde ein eigenes Postfach")
 
     @override_settings(RESEND_API_KEY="", EMAIL_HOST_USER="")
     def test_without_a_mail_service_nothing_is_called_sent(self):

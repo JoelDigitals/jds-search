@@ -2,10 +2,20 @@
 (function () {
   'use strict';
   var JDS = window.JDS = {};
+  /* Theme and cookie notice apply to all subdomains, so they are kept in a cookie of the whole domain. */
+  var shared = /(^|\.)jds-search\.de$/.test(location.hostname) ? ';domain=.jds-search.de;secure' : '';
   var store = {
-    get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
-    set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } }
+    get: function (k) {
+      var m = document.cookie.match(new RegExp('(?:^|; )' + k + '=([^;]*)'));
+      try { return m ? m[1] : localStorage.getItem(k); } catch (e) { return null; }
+    },
+    set: function (k, v) {
+      document.cookie = k + '=' + v + ';path=/;max-age=31536000;samesite=lax' + shared;
+      try { localStorage.setItem(k, v); } catch (e) { /* private mode */ }
+    }
   };
+  // Choices made before there was a cookie move along.
+  ['jds-theme', 'jds-ck'].forEach(function (k) { var v = store.get(k); if (v) store.set(k, v); });
   JDS.csrf = function () { return document.body.dataset.csrf; };
   JDS.esc = function (s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {

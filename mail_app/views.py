@@ -153,7 +153,7 @@ def compose(request):
             }
 
     return render(request, "mail_app/compose.html", {
-        **_sidebar(request), "form": form, "error": error, "draft": draft, "outside": delivery.can_send_outside(),
+        **_sidebar(request), "form": form, "error": error, "draft": draft, "outside": delivery.can_send_outside(request.user),
         "senders": senders, "sender_account": account,
     })
 

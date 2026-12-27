@@ -9,6 +9,6 @@
         <div class="ios-input-group"><label for="mb">Nachricht</label><textarea id="mb" name="body" class="ios-input" rows="12" placeholder="Schreib deine Nachricht oder nur Stichpunkte für JDAI">{{ form.body }}</textarea>
             <div class="assist-row"><button type="button" class="ios-btn ios-btn-sm" data-assist="mail" data-from="#mb"><svg class="ic"><use href="#i-ai"/></svg>Mit JDAI ausformulieren</button><span class="assist-info"></span></div></div>
         <div class="form-foot"><button name="action" value="send" class="ios-btn ios-btn-blue">Senden</button><button name="action" value="draft" class="ios-btn" formnovalidate>Entwurf speichern</button><a href="{% url 'mail_home' %}" class="ios-btn">Abbrechen</a></div>
-        {% if address and not outside %}<p class="hint">Von {{ address }} kommen im Moment nur Nachrichten an @jds-search.de an. {% if senders %}Für andere Empfänger wähle oben dein verbundenes Postfach.{% else %}Andere Adressen gehen erst, wenn der Betreiber den Versand eingerichtet hat.{% endif %}</p>{% endif %}
+        {% if address and not outside %}<p class="hint">Von {{ address }} kommen im Moment nur Nachrichten an @jds-search.de an. {% if senders %}Für andere Empfänger wähle oben dein verbundenes Postfach.{% else %}Für andere Empfänger <a href="{% url 'mail_accounts' %}">verbinde ein eigenes Postfach</a>, zum Beispiel Gmail.{% endif %}</p>{% endif %}
     </form></div>
 </div>{% endblock %}

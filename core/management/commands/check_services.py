@@ -49,10 +49,10 @@ class Command(BaseCommand):
                 self.bad(", ".join(names), "keine Treffer; Schlüssel und Kontingent prüfen")
 
         self.stdout.write("Mail")
-        if settings.RESEND_API_KEY or settings.EMAIL_HOST_USER:
-            self.good("Versand", "Resend" if settings.RESEND_API_KEY else f"SMTP über {settings.EMAIL_HOST}")
+        if settings.SMTP2GO_API_KEY or settings.RESEND_API_KEY or settings.EMAIL_HOST_USER:
+            self.good("Versand", "SMTP2GO" if settings.SMTP2GO_API_KEY else "Resend" if settings.RESEND_API_KEY else f"SMTP über {settings.EMAIL_HOST}")
         else:
-            self.missing("Versand", "RESEND_API_KEY setzen, Domain und Schlüssel: https://resend.com")
+            self.missing("Versand", "SMTP2GO_API_KEY und MAIL_SENDERS setzen, Domain und Schlüssel: https://www.smtp2go.com")
         if settings.MAIL_WEBHOOK_SECRET:
             self.good("Empfang", "Geheimnis gesetzt; Ziel bei Forward Email: /mail/webhook/?secret=...")
         else:

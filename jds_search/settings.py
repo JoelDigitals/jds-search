@@ -127,6 +127,11 @@ INSTALLED_APPS = [
 # Sign-in pages move to this subdomain (e.g. auth.jds-search.de). Needs the shared cookies, so DJANGO_DEBUG=False.
 AUTH_HOST = "" if DEBUG else os.environ.get("AUTH_HOST", "").strip().lower()
 
+# Tabs, app menu and tiles lead to these subdomains: names like "mail,maps", "*" for all, empty for none.
+# Also needs the shared cookies, otherwise visitors would be signed out on the way.
+SUBDOMAIN_LINKS = set() if DEBUG else {
+    name.strip().lower() for name in os.environ.get("SUBDOMAIN_LINKS", "*").split(",") if name.strip()}
+
 # The Cloudflare worker (cloudflare/seite/_worker.js) proves with this key that it names the real host and visitor.
 JDS_PROXY_KEY = os.environ.get("JDS_PROXY_KEY", "").strip()
 
@@ -206,6 +211,10 @@ AUTH_PASSWORD_VALIDATORS = []
 
 # Mail to other providers: by HTTPS with Resend (works everywhere) or by SMTP (Render blocks it on the free plan).
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
+# SMTP2GO: free for 1000 mails a month and 200 a day, also by HTTPS. MAIL_SENDERS names who may send with it besides
+# admins: user names, or "*" for everyone with a JDS address.
+SMTP2GO_API_KEY = os.environ.get("SMTP2GO_API_KEY", "").strip()
+MAIL_SENDERS = {name.strip().lower() for name in os.environ.get("MAIL_SENDERS", "").split(",") if name.strip()}
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.forwardemail.net")
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", 587))
 EMAIL_USE_TLS = True
@@ -220,6 +229,7 @@ GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
 # Render blocks SMTP on the free plan. Set MAIL_SMTP=True there after switching to a paid plan.
 MAIL_SMTP = os.environ.get("MAIL_SMTP", str(not os.environ.get("RENDER"))).lower() in ("true", "1", "yes")
 MAIL_DAILY_LIMIT = int(os.environ.get("MAIL_DAILY_LIMIT", 50))  # external mails per user
+MAIL_SHARED_LIMIT = int(os.environ.get("MAIL_SHARED_LIMIT", 10))  # per day and user, if all share one SMTP2GO account
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "noreply@jds-search.de")
 
 LANGUAGE_CODE = "de-de"
@@ -242,6 +252,14 @@ if os.environ.get("RENDER"):
     WHITENOISE_AUTOREFRESH = False
     WHITENOISE_USE_FINDERS = True
     WHITENOISE_MAX_AGE = 86400 if STATIC_VERSION else 60
+
+# Without this Django stays silent about crashes as soon as DEBUG is off.
+if not DEBUG:
+    LOGGING = {
+        "version": 1, "disable_existing_loggers": False,
+        "handlers": {"stderr": {"class": "logging.StreamHandler"}},
+        "loggers": {"django.request": {"handlers": ["stderr"], "level": "ERROR", "propagate": False}},
+    }
 
 # Keep the data the search works on in memory (search/snapshot.py).
 SEARCH_SNAPSHOTS = sys.argv[1:2] != ["test"]
@@ -274,6 +292,6 @@ CSRF_TRUSTED_ORIGINS = [
 if sys.argv[1:2] == ["test"]:
     GROQ_API_KEY = OPENROUTER_API_KEY = TAVILY_API_KEY = BRAVE_SEARCH_API_KEY = EXA_API_KEY = ""
     JOEL_DIGITALS_CLIENT_ID = JOEL_DIGITALS_CLIENT_SECRET = ""
-    RESEND_API_KEY = EMAIL_HOST_USER = MAIL_ACCOUNT_KEY = GOOGLE_CLIENT_ID = GOOGLE_CLIENT_SECRET = ""
+    SMTP2GO_API_KEY = RESEND_API_KEY = EMAIL_HOST_USER = MAIL_ACCOUNT_KEY = GOOGLE_CLIENT_ID = GOOGLE_CLIENT_SECRET = ""
     INSIGHTS_SITE_KEY = GOOGLE_CSE_ID = GOOGLE_SITE_VERIFICATION = ""
     PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
