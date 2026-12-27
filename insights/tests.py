@@ -285,7 +285,7 @@ class CheckPageTests(InsightsTestCase):
     @override_settings(DEBUG=False, ALLOWED_HOSTS=["*"], AI_ENABLED=False)
     def test_jds_passes_its_own_check(self):
         self.client.logout()
-        for path in ("/", "/search/", "/search/maps/", "/jdai/", "/present/", "/marketplace/", "/translate/", "/news/", "/insights/", "/api/", "/search/privacy/"):
+        for path in ("/", "/search/", "/search/maps/", "/jdai/", "/present/", "/marketplace/", "/translate/", "/news/", "/insights/", "/api/", "/search/privacy/", "/impressum/", "/nutzungsbedingungen/"):
             with self.subTest(path):
                 data = audit.read_page(Page("https://jds-search.de" + path, 200, {}, self.client.get(path).content.decode()))
                 self.assertTrue(10 <= len(data["title"]) <= 65, data["title"])

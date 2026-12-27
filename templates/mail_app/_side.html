@@ -1,4 +1,4 @@
-<div class="ios-mail-side">
+<div class="ios-mail-side" data-side>
     <a href="{% url 'mail_compose' %}" class="ios-mail-compose"><svg class="ic"><use href="#i-plus"/></svg>Verfassen</a>
     <nav>{% for fkey,fname in folders %}<a href="{% url 'mail_folder' fkey %}" class="ios-mail-folder{% if current_folder == fkey %} active{% endif %}">{{ fname }}{% if fkey == 'inbox' and unread_count > 0 %}<span class="ios-mail-folder-count">{{ unread_count }}</span>{% endif %}</a>{% endfor %}<a href="{% url 'mail_accounts' %}" class="ios-mail-folder phone-only">Postfächer</a></nav>
     <div class="mail-me">{% if address %}<span>{{ address }}</span>{% endif %}{% for a in accounts %}<a href="{% url 'mail_home' %}?account={{ a.pk }}"{% if account.pk == a.pk %} class="on"{% endif %}{% if a.error %} title="{{ a.error }}"{% endif %}>{{ a.address }}{% if a.error %} (Fehler){% endif %}</a>{% endfor %}<a href="{% url 'mail_accounts' %}">Postfächer verwalten</a></div>

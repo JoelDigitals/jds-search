@@ -1,0 +1,14 @@
+{% extends "core/account/base.html" %}{% block account %}
+<h1>Persönliche Daten</h1><p class="acc-intro">Angaben zu dir und deinem Konto.</p>
+<section class="acc-card"><h2>Name</h2><p class="hint">So begrüßt dich JDS.</p><form method="POST">{% csrf_token %}<input type="hidden" name="action" value="name">
+<div class="set-two"><div class="ios-input-group"><label for="fn">Vorname</label><input id="fn" name="first_name" class="ios-input" value="{{ user.first_name }}" maxlength="150" autocomplete="given-name"></div>
+<div class="ios-input-group"><label for="ln">Nachname</label><input id="ln" name="last_name" class="ios-input" value="{{ user.last_name }}" maxlength="150" autocomplete="family-name"></div></div>
+<button class="ios-btn ios-btn-blue">Speichern</button></form></section>
+<section class="acc-card"><h2>Konto</h2><p class="hint">Benutzername und Adressen gehören fest zum Konto und lassen sich nicht ändern.</p><dl class="set-facts"><div><dt>Benutzername</dt><dd>{{ user.username }}</dd></div>
+<div><dt>E-Mail</dt><dd>{{ user.email|default:"Keine hinterlegt" }}</dd></div>
+<div><dt>JDS-Adresse</dt><dd>{% if jds_address %}{{ jds_address }}{% else %}<a href="{% url 'mail_home' %}">Adresse anlegen</a>{% endif %}</dd></div>
+<div><dt>Dabei seit</dt><dd>{{ user.date_joined|date:"j. F Y" }}</dd></div></dl></section>
+<section class="acc-card"><h2>Unternehmen</h2><div class="set-row"><span><b>{{ business.business_name|default:'Noch kein Profil' }}</b><small>{% if business.is_published %}In der Suche und auf der Karte sichtbar{% else %}Nicht veröffentlicht{% endif %}</small></span><a href="{% url 'my_profile' %}" class="ios-btn">Bearbeiten</a></div>
+</section>
+
+{% endblock %}

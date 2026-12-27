@@ -2,7 +2,7 @@
 {% block content %}
 <div class="ai-shell" id="aiShell">
     {% if user.is_authenticated %}
-    <aside class="ai-side">
+    <aside class="ai-side" data-side>
         <a href="{% url 'jdai_home' %}" class="ios-btn ios-btn-blue ai-new"><svg class="ic"><use href="#i-plus"/></svg>Neuer Chat</a>
         <div class="ai-list" id="aiList">
             {% for chat in sessions %}<div class="ai-item{% if active_session.id == chat.id %} on{% endif %}"><a href="?session_id={{ chat.id }}">{{ chat.title }}</a><button data-post="{% url 'jdai_delete' chat.id %}" data-confirm="Diesen Chat löschen?" aria-label="Chat löschen" title="Löschen"><svg class="ic"><use href="#i-trash"/></svg></button></div>

@@ -1,8 +1,8 @@
 {% load static %}<!DOCTYPE html><html lang="de" data-theme="light"><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover">
-<meta name="theme-color" content="#f2f2f7"><meta name="description" content="{% block description %}JDS: Suche, KI-Assistent, Karten, Mail, Kalender und Marktplatz an einem Ort.{% endblock %}">
+<meta name="theme-color" content="#ffffff"><meta name="description" content="{% block description %}JDS: Suche, KI-Assistent, Karten, Mail, Kalender und Marktplatz an einem Ort.{% endblock %}">
 <title>{% block title %}JDS{% endblock %}</title>
-<script>(function(){var t=null;try{t=(document.cookie.match(/(?:^|; )jds-theme=(\w+)/)||[])[1]||localStorage.getItem('jds-theme')}catch(e){}if(!t)t=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})()</script>
+<script>(function(){var t=null;try{t=(document.cookie.match(/(?:^|; )jds-theme=(\w+)/)||[])[1]||localStorage.getItem('jds-theme')}catch(e){}if(!t||t=='auto')t=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';var h=document.documentElement;h.setAttribute('data-theme',t);['size','links','calm','pics','dense'].forEach(function(k){var m=document.cookie.match('(?:^|; )jds-'+k+'=(\\w+)');if(m)h.setAttribute('data-'+k,m[1])})})()</script>
 <link rel="manifest" href="{{ web_app.manifest }}"><link rel="icon" href="{% static web_app.icon %}"><link rel="apple-touch-icon" href="{% static web_app.icon %}"><meta name="apple-mobile-web-app-title" content="{{ web_app.name }}">
 <link rel="stylesheet" href="{% static 'css/style.css' %}">
 <script src="{% static 'js/jds.js' %}" defer></script>
@@ -14,20 +14,19 @@
 {% block extra_head %}{% endblock %}
 </head><body data-csrf="{{ csrf_token }}">
 {% include "partials/icons.html" %}
-<header class="ios-topbar {% block topbar_class %}{% endblock %}">
+<header class="ios-topbar {% if app_bar %}app-bar {% endif %}{% block topbar_class %}{% endblock %}">
 <div class="ios-topbar-left">
-<a href="{% url 'landing' %}" class="ios-logo" aria-label="JDS Startseite"><span>J</span>DS</a>
-{% block topbar_nav %}{% with p=request.path %}<nav class="top-nav" aria-label="Hauptnavigation">
-<a href="{% url 'search_home' %}"{% if p == '/search/' %} class="on"{% endif %}>Suche</a>
-<a href="{% url 'jdai_home' %}"{% if p|slice:":6" == '/jdai/' %} class="on"{% endif %}>JDAI</a>
-<a href="{% url 'maps_view' %}"{% if p == '/search/maps/' %} class="on"{% endif %}>Maps</a>
-<a href="{% url 'marketplace_home' %}"{% if p|slice:":13" == '/marketplace/' %} class="on"{% endif %}>Markt</a>
-{% if user.is_authenticated %}<a href="{% url 'mail_home' %}"{% if p|slice:":6" == '/mail/' %} class="on"{% endif %}>Mail</a>
-<a href="{% url 'planner_home' %}"{% if p|slice:":9" == '/planner/' %} class="on"{% endif %}>Kalender</a>
-<a href="{% url 'notes_home' %}"{% if p|slice:":7" == '/notes/' %} class="on"{% endif %}>Notizen</a>{% endif %}
-</nav>{% endwith %}{% endblock %}
+{% if app_bar %}{% if app_bar.menu %}<button type="button" class="ios-btn-apps" id="{{ app_bar.menu }}" aria-label="Hauptmenü" title="Hauptmenü"><svg class="ic"><use href="#i-menu"/></svg></button>{% endif %}
+<a href="{{ app_bar.home }}" class="app-brand" aria-label="JDS {{ app_bar.name }}"><span class="app-mark"><svg class="ic"><use href="#{{ app_bar.icon }}"/></svg></span>{% if app_bar.name == 'JDAI' %}<b><i>JD</i>AI</b>{% else %}<b><i>J</i>DS</b> {{ app_bar.name }}{% endif %}</a>
+{% else %}<a href="{% url 'landing' %}" class="ios-logo brand" aria-label="JDS Startseite"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-jds"/></svg></span>JDS</a>
+{% block topbar_nav %}{% endblock %}{% endif %}
 </div>
-{% block topbar_search %}{% endblock %}
+{% block topbar_search %}{% if app_bar.placeholder %}<form method="GET" action="{{ app_bar.search }}" class="app-find" role="search">
+<button aria-label="Suchen" title="Suchen"><svg class="ic"><use href="#i-search"/></svg></button><input type="search" name="q" value="{{ query|default:'' }}" placeholder="{{ app_bar.placeholder }}" aria-label="{{ app_bar.placeholder }}" autocomplete="off">
+{% if app_bar.news %}<input type="hidden" name="type" value="news">{% endif %}{% block find_fields %}{% endblock %}</form>{% endif %}{% endblock %}
+<button data-theme-toggle class="ios-btn-apps" aria-label="Hell oder dunkel" title="Hell oder dunkel"><svg class="ic"><use href="#i-theme"/></svg></button>
+{% if app_bar %}{% if user.is_authenticated %}<a href="{{ app_bar.settings }}" class="ios-btn-apps bar-gear" aria-label="Einstellungen" title="Einstellungen"><svg class="ic"><use href="#i-gear"/></svg></a>{% endif %}
+{% if app_bar.name != 'JDAI' %}<a href="{% url 'jdai_home' %}" class="ios-btn-apps bar-ai" aria-label="JDAI fragen" title="JDAI fragen"><svg class="ic"><use href="#i-ai"/></svg></a>{% endif %}{% endif %}
 <div class="drop-wrap">
 <button class="ios-btn-apps" data-drop="appsDrop" aria-label="Alle Apps" title="Alle Apps"><svg class="ic"><use href="#i-grid"/></svg></button>
 <div class="ios-apps-drop" id="appsDrop">
@@ -42,25 +41,27 @@
 <a href="{% url 'translate' %}" class="ios-app-item"><svg class="ic"><use href="#i-translate"/></svg>Übersetzer</a>
 <a href="{% url 'news' %}" class="ios-app-item"><svg class="ic"><use href="#i-news"/></svg>News</a>
 <a href="{% url 'insights_home' %}" class="ios-app-item"><svg class="ic"><use href="#i-chart"/></svg>Insights</a>
+<a href="{% url 'console_home' %}" class="ios-app-item"><svg class="ic"><use href="#i-globe"/></svg>Console</a>
 <a href="{% url 'ads_home' %}" class="ios-app-item"><svg class="ic"><use href="#i-ads"/></svg>Ads</a>
 <button type="button" class="ios-app-item app-install" data-install hidden><svg class="ic"><use href="#i-plus"/></svg>{{ web_app.name }} installieren</button>
+<div class="drop-legal"><a href="{% url 'imprint' %}">Impressum</a><a href="{% url 'privacy' %}">Datenschutz</a><a href="{% url 'terms' %}">Nutzungsbedingungen</a></div>
 </div></div>
-<button data-theme-toggle class="ios-btn-apps" aria-label="Hell oder dunkel" title="Hell oder dunkel"><svg class="ic"><use href="#i-theme"/></svg></button>
 {% if user.is_authenticated %}
 <div class="drop-wrap">
 <button class="ios-avatar" data-drop="profDrop" aria-label="Konto">{{ user.username|slice:":1"|upper }}</button>
 <div class="ios-prof-drop" id="profDrop">
 <div class="prof-head"><strong>{{ user.username }}</strong><small>{{ user.email }}</small></div>
-<a href="{% url 'profile' %}"><svg class="ic"><use href="#i-user"/></svg>Profil &amp; Einstellungen</a>
+<a href="{% url 'profile' %}"><svg class="ic"><use href="#i-user"/></svg>Einstellungen</a>
 <a href="{% url 'my_profile' %}"><svg class="ic"><use href="#i-store"/></svg>Mein Unternehmen</a>
 <a href="{% url 'developer' %}"><svg class="ic"><use href="#i-code"/></svg>Entwickler</a>
-<a href="{% url 'privacy' %}"><svg class="ic"><use href="#i-lock"/></svg>Datenschutz</a>
+<a href="{% url 'privacy' %}"><svg class="ic"><use href="#i-lock"/></svg>Datenschutz &amp; Rechtliches</a>
 <a href="{% url 'logout' %}" class="danger"><svg class="ic"><use href="#i-out"/></svg>Abmelden</a>
 </div></div>
 {% else %}<a href="{% url 'login' %}" class="ios-signin">Anmelden</a>{% endif %}
 </header>
 {% if messages %}<div class="toasts" role="status">{% for m in messages %}<div class="toast {{ m.tags }}">{{ m }}<button aria-label="Schließen" onclick="this.parentNode.remove()"><svg class="ic"><use href="#i-x"/></svg></button></div>{% endfor %}</div>{% endif %}
 {% block content %}{% endblock %}
+{% block footer %}{% if not app_bar.menu %}{% include "partials/footer.html" %}{% endif %}{% endblock %}
 <div class="ios-cookie" id="cbar" style="display:none"><span>JDS verwendet nur technisch notwendige Cookies.</span><a href="{% url 'privacy' %}">Datenschutz</a><button class="ios-btn ios-btn-blue ios-btn-sm" data-cookie-ok>OK</button></div>
 {% block extra_js %}{% endblock %}
 </body></html>

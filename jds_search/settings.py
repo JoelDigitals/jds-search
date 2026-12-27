@@ -164,6 +164,7 @@ TEMPLATES = [
                 "core.context_processors.jds_domain",
                 "core.context_processors.seo",
                 "core.context_processors.web_app",
+                "core.context_processors.app_bar",
             ],
         },
     },

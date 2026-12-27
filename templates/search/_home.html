@@ -1,0 +1,13 @@
+<section class="home">
+    <h1 class="home-logo brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-jds"/></svg></span>JDS Search</h1>
+    <div class="serp-search-wrap">
+        <form method="GET" action="{% url 'search_home' %}" id="serpForm" autocomplete="off"><div class="home-bar">
+            <svg class="ic"><use href="#i-search"/></svg><input type="text" name="q" id="serpInput" autofocus autocomplete="off" autocapitalize="off" aria-label="Suchen">
+            <button type="button" class="serp-go" id="serpClear" aria-label="Löschen" hidden><svg class="ic"><use href="#i-x"/></svg></button>
+            <button type="button" class="serp-go" id="serpMic" aria-label="Spracheingabe" title="Spracheingabe" hidden><svg class="ic"><use href="#i-mic"/></svg></button>
+            <button type="submit" class="home-ai" formaction="{% url 'jdai_home' %}"><svg class="ic"><use href="#i-ai"/></svg>KI-Modus</button>
+        </div></form>
+        <div class="ios-ac-drop" id="serpAC"></div>
+    </div>
+    <div class="home-btns"><button type="submit" form="serpForm" class="ios-btn">JDS-Suche</button><button type="submit" form="serpForm" name="lucky" value="1" class="ios-btn">Auf gut Glück!</button></div>
+</section>

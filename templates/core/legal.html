@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block content %}
+<main class="wide legal">
+    <nav class="legal-nav" aria-label="Rechtliches">{% url 'imprint' as imprint %}{% url 'privacy' as privacy %}{% url 'terms' as terms %}
+        <a href="{{ imprint }}"{% if legal == 'imprint' %} class="on" aria-current="page"{% endif %}>Impressum</a>
+        <a href="{{ privacy }}"{% if legal == 'privacy' %} class="on" aria-current="page"{% endif %}>Datenschutz</a>
+        <a href="{{ terms }}"{% if legal == 'terms' %} class="on" aria-current="page"{% endif %}>Nutzungsbedingungen</a></nav>
+    <article class="legal-text">{% block legal %}{% endblock %}</article>
+</main>{% endblock %}

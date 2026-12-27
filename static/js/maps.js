@@ -359,7 +359,7 @@
     navigator.geolocation.getCurrentPosition(function (pos) {
       me = { lat: pos.coords.latitude, lng: pos.coords.longitude, name: 'Mein Standort' };
       if (meMarker) map.removeLayer(meMarker);
-      meMarker = L.layerGroup([L.circle([me.lat, me.lng], { radius: Math.min(pos.coords.accuracy, 2000), weight: 1, color: '#007aff', fillOpacity: .1, interactive: false }), L.circleMarker([me.lat, me.lng], { radius: 8, color: '#fff', weight: 3, fillColor: '#007aff', fillOpacity: 1 })]).addTo(map);
+      meMarker = L.layerGroup([L.circle([me.lat, me.lng], { radius: Math.min(pos.coords.accuracy, 2000), weight: 1, color: '#1f63d6', fillOpacity: .1, interactive: false }), L.circleMarker([me.lat, me.lng], { radius: 8, color: '#fff', weight: 3, fillColor: '#1f63d6', fillOpacity: 1 })]).addTo(map);
       if (done) done(me);
     }, function (e) { if (!quiet) toast(e.code === 1 ? 'Dein Standort ist nicht freigegeben. Du kannst ihn in den Einstellungen erlauben.' : 'Dein Standort wurde noch nicht gefunden. Im Freien geht es schneller.'); if (done) done(null); }, { timeout: 30000, enableHighAccuracy: true, maximumAge: 60000 });
   }
@@ -367,7 +367,7 @@
   function toast(text) { var t = $('mpToast'); t.textContent = text; t.hidden = false; clearTimeout(t._t); t._t = setTimeout(function () { t.hidden = true; }, 4500); }
 
   /* --- routes (Valhalla) --- */
-  var trip = { stops: [null, null], mode: store.get('jds-maps-mode', 'car') }, routes = [], chosen = 0, routeRun = 0, avoid = store.get('jds-maps-avoid', {});
+  var trip = { stops: [null, null], mode: (document.cookie.match(/(?:^|; )jds-travel=(car|transit|bike|foot)/) || [])[1] || store.get('jds-maps-mode', 'car') }, routes = [], chosen = 0, routeRun = 0, avoid = store.get('jds-maps-avoid', {});
   var MODES = [['car', 'car', 'Auto', 'auto'], ['transit', 'bus', 'Bus und Bahn'], ['bike', 'bike', 'Fahrrad', 'bicycle'], ['foot', 'walk', 'Zu Fuß', 'pedestrian']];
   if (APP && !document.querySelector('[data-transit]').dataset.transit) { MODES.splice(1, 1); if (trip.mode === 'transit') trip.mode = 'car'; }
   function time(s) { var m = Math.max(1, Math.round(s / 60)), h = Math.floor(m / 60); return h ? h + ' Std. ' + (m % 60) + ' Min.' : m + ' Min.'; }
@@ -462,7 +462,7 @@
   function late(real, planned) { var m = planned ? Math.round((new Date(real) - new Date(planned)) / 60000) : 0; return m > 0 ? ' <em class="late">+' + m + '</em>' : ''; }
   function color(c, other) { return /^[0-9a-f]{6}$/i.test(c || '') ? '#' + c : other; }
   function lineName(l) { return l.displayName || l.routeShortName || VEHICLE[l.mode] || 'Linie'; }
-  function badge(l) { return l.mode === 'WALK' ? '<span class="walk">' + svg('walk') + Math.max(1, Math.round(l.duration / 60)) + '</span>' : '<span class="line" style="background:' + color(l.routeColor, '#0b57d0') + ';color:' + color(l.routeTextColor, '#ffffff') + '">' + esc(lineName(l)) + '</span>'; }
+  function badge(l) { return l.mode === 'WALK' ? '<span class="walk">' + svg('walk') + Math.max(1, Math.round(l.duration / 60)) + '</span>' : '<span class="line" style="background:' + color(l.routeColor, '#1f63d6') + ';color:' + color(l.routeTextColor, '#ffffff') + '">' + esc(lineName(l)) + '</span>'; }
   function transit(stops, out) {
     if (!TRANSIT) { transitLinks(stops, out); return; }
     out.innerHTML = '<div class="mp-when"><select id="tKind" aria-label="Zeitpunkt"><option value="now">Jetzt los</option><option value="dep">Abfahrt um</option><option value="arr">Ankunft bis</option></select><input type="datetime-local" id="tAt" aria-label="Datum und Uhrzeit"></div><div id="tList"></div>';
@@ -499,7 +499,7 @@
         var walk = l.mode === 'WALK', line = decode(l.legGeometry.points, l.legGeometry.precision);
         L.polyline(line, walk ? { color: '#5f6b7a', weight: 5, dashArray: '1 9' } : { color: '#fff', weight: 10 }).addTo(routeLayer);
         if (!walk) {
-          L.polyline(line, { color: color(l.routeColor, '#0b57d0'), weight: 6 }).addTo(routeLayer);
+          L.polyline(line, { color: color(l.routeColor, '#1f63d6'), weight: 6 }).addTo(routeLayer);
           [l.from, l.to].forEach(function (p) { L.circleMarker([p.lat, p.lon], { radius: 6, color: '#333', weight: 3, fillColor: '#fff', fillOpacity: 1 }).bindTooltip(esc(p.name)).addTo(routeLayer); });
         }
       });
@@ -520,7 +520,7 @@
       if (l.mode === 'WALK') return l.duration < 60 && i && i < r.legs.length - 1 ? '' : '<li class="foot"><time>' + hhmm(l.startTime) + '</time><div>' + (i ? '' : '<b>' + stop(l.from) + '</b>') + '<small>' + svg('walk') + Math.max(1, Math.round(l.duration / 60)) + ' Min. zu Fuß' + (l.distance ? ', ' + dist(l.distance / 1000) : '') + '</small></div></li>';
       function track(p) { return p.track ? ' <u>' + (/^(TRAM|BUS|COACH)$/.test(l.mode) ? 'Steig ' : 'Gleis ') + esc(p.track) + '</u>' : ''; }
       var between = l.intermediateStops || [];
-      return '<li style="--line:' + color(l.routeColor, '#0b57d0') + '"><time>' + hhmm(l.startTime) + late(l.startTime, l.scheduledStartTime) + '</time><div><b>' + stop(l.from) + '</b>' + track(l.from) + '<p>' + badge(l) + ' ' + esc(VEHICLE[l.mode] || '') + (l.headsign ? ' Richtung ' + esc(l.headsign) : '') + (l.cancelled ? ' <em class="late">Fällt aus</em>' : '') + '</p>' +
+      return '<li style="--line:' + color(l.routeColor, '#1f63d6') + '"><time>' + hhmm(l.startTime) + late(l.startTime, l.scheduledStartTime) + '</time><div><b>' + stop(l.from) + '</b>' + track(l.from) + '<p>' + badge(l) + ' ' + esc(VEHICLE[l.mode] || '') + (l.headsign ? ' Richtung ' + esc(l.headsign) : '') + (l.cancelled ? ' <em class="late">Fällt aus</em>' : '') + '</p>' +
         (between.length ? '<details><summary>' + (between.length === 1 ? '1 Halt dazwischen' : between.length + ' Halte dazwischen') + ', ' + time(l.duration) + '</summary>' + between.map(function (p) { return '<span>' + hhmm(p.arrival || p.departure) + ' ' + esc(p.name) + '</span>'; }).join('') + '</details>' : '<small>Nächster Halt, ' + time(l.duration) + '</small>') + '</div></li><li class="off"><time>' + hhmm(l.endTime) + late(l.endTime, l.scheduledEndTime) + '</time><div><b>' + stop(l.to) + '</b>' + track(l.to) + '</div></li>';
     }).join('') + '<li class="end"><time>' + hhmm(r.endTime) + '</time><div><b>' + esc(trip.stops[trip.stops.length - 1].name) + '</b></div></li></ol>';
   }
@@ -548,7 +548,7 @@
     routeLayer.clearLayers();
     routes.map(function (r, i) { return i; }).sort(function (a, b) { return (a === chosen) - (b === chosen); }).forEach(function (i) {
       var on = i === chosen;
-      L.polyline(routes[i].line, { color: on ? '#0b57d0' : '#7d8794', weight: on ? 9 : 7, opacity: on ? 1 : .5, interactive: false }).addTo(routeLayer);
+      L.polyline(routes[i].line, { color: on ? '#1f63d6' : '#7d8794', weight: on ? 9 : 7, opacity: on ? 1 : .5, interactive: false }).addTo(routeLayer);
       var line = L.polyline(routes[i].line, { color: on ? '#4c8dff' : '#aeb6c1', weight: on ? 5 : 4, dashArray: trip.mode === 'foot' ? '1 9' : null }).on('click', function (e) { L.DomEvent.stop(e); chosen = i; routes.picked = true; drawRoute(); }).addTo(routeLayer);
       if (routes.length > 1) line.bindTooltip(time(lasts(routes[i])), { permanent: true, direction: 'center', className: 'mp-time' + (on ? ' on' : '') });
     });
@@ -722,7 +722,7 @@
 
   /* --- disturbances: official messages of the Autobahn GmbH and reports of the users --- */
   var REPORTS = document.querySelector('[data-reports]').dataset.reports, AUTOBAHN = 'https://verkehr.autobahn.de/o/autobahn/';
-  var KINDS = { jam: ['Stau', 'jam', '#d93025'], accident: ['Unfall', 'crash', '#d93025'], closure: ['Sperrung', 'block', '#b3261e'], roadwork: ['Baustelle', 'cone', '#e37400'], hazard: ['Gefahrenstelle', 'warn', '#e37400'], weather: ['Glätte oder Nebel', 'snow', '#1a73e8'] };
+  var KINDS = { jam: ['Stau', 'jam', '#d93025'], accident: ['Unfall', 'crash', '#d93025'], closure: ['Sperrung', 'block', '#b3261e'], roadwork: ['Baustelle', 'cone', '#e37400'], hazard: ['Gefahrenstelle', 'warn', '#e37400'], weather: ['Glätte oder Nebel', 'snow', '#1f63d6'] };
   var hazardLayer = L.layerGroup().addTo(map), roadsKnown = {}, mine = {}, reports = [], hazardRun = 0;
   function kindOf(w) {
     var text = (w.description || []).join(' ');
@@ -1057,7 +1057,7 @@
       if (frame) { map.removeLayer(frame); frame = null; } if (!shown()) return;
       var box = boxAt(middle());
       if (fit) map.fitBounds(box, padding());
-      frame = L.rectangle(boxAt(middle()), { color: '#0b57d0', weight: 3, fillOpacity: .08, interactive: false }).addTo(map);
+      frame = L.rectangle(boxAt(middle()), { color: '#1f63d6', weight: 3, fillOpacity: .08, interactive: false }).addTo(map);
     }
     function mb(bytes) { return (bytes / 1048576).toFixed(bytes < 10485760 ? 1 : 0).replace('.', ',') + ' MB'; }
     function show() {

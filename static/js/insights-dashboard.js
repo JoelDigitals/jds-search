@@ -3,8 +3,8 @@
   'use strict';
   var root = document.getElementById('insights'), box = document.getElementById('chart');
   var data = JSON.parse(document.getElementById('chart-data').textContent);
-  var NS = 'http://www.w3.org/2000/svg', NAMES = { visitors: 'Besucher', visits: 'Sitzungen', views: 'Seitenaufrufe' };
-  var metric = 'visitors', number = new Intl.NumberFormat('de-DE');
+  var NS = 'http://www.w3.org/2000/svg', NAMES = data.names || { visitors: 'Besucher', visits: 'Sitzungen', views: 'Seitenaufrufe' };
+  var KEYS = Object.keys(NAMES), metric = KEYS[0], number = new Intl.NumberFormat('de-DE');
 
   function el(name, attrs, parent, text) {
     var svg = /^(svg|g|line|path|circle|text|rect)$/.test(name);
@@ -85,11 +85,11 @@
 
   function table() {
     var t = document.getElementById('table'), head = el('tr', {}, el('thead', {}, t)), body = el('tbody', {}, t);
-    ['Zeit', 'Besucher', 'Sitzungen', 'Seitenaufrufe', 'Besucher davor'].forEach(function (h) { el('th', { scope: 'col' }, head, h); });
+    ['Zeit'].concat(KEYS.map(function (k) { return NAMES[k]; }), NAMES[KEYS[0]] + ' davor').forEach(function (h) { el('th', { scope: 'col' }, head, h); });
     data.now.forEach(function (r, i) {
       var tr = el('tr', {}, body);
       el('th', { scope: 'row' }, tr, label(r.label, true));
-      [r.visitors, r.visits, r.views, data.before[i].visitors].forEach(function (v) { el('td', {}, tr, number.format(v)); });
+      KEYS.map(function (k) { return r[k]; }).concat(data.before[i][KEYS[0]]).forEach(function (v) { el('td', {}, tr, number.format(v)); });
     });
   }
 
@@ -116,7 +116,7 @@
   });
 
   var had = !root.querySelector('.in-setup');
-  setInterval(function () {
+  if (root.dataset.live) setInterval(function () {
     if (document.hidden) return;
     fetch(root.dataset.live).then(function (r) { return r.ok ? r.json() : null; }).then(function (live) {
       if (!live) return;

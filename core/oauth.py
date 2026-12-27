@@ -193,4 +193,4 @@ def disconnect(request):
     for model in (Grant, RefreshToken, AccessToken):
         model.objects.filter(user=request.user, application_id=app_id).delete()
     messages.success(request, "Die Website hat keinen Zugriff mehr.")
-    return redirect("profile")
+    return redirect("settings", "sicherheit")

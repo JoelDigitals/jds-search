@@ -179,7 +179,8 @@ def delete_chat(request, session_id):
     return redirect("jdai_home")
 
 
-def _search_answer(query, context):
+def _search_answer(query, context, about=""):
+    """about: the search a follow-up question belongs to; its hits are used again."""
     from search import engine
 
     key = "jdai:search:" + hashlib.sha256(query.lower().encode()).hexdigest()
@@ -187,14 +188,14 @@ def _search_answer(query, context):
     if cached:
         return iter([_line(sources=cached["sources"]), _line(t=cached["text"]), _line(done=True)])
 
-    found = prompts.unpack_search(query, context)
+    found = prompts.unpack_search(about or query, context)
     if found is None:
         hits = sorted(engine.collect_hits(query), key=lambda hit: hit["score"], reverse=True)[:8]
         found = {"text": prompts.describe_hits(hits), "sources": prompts.public_sources(hits)}
     sources = found["sources"]
 
     def remember(text, finished):
-        if finished:
+        if finished and not about:  # hits of another search must not end up in the stored answer
             cache.set(key, {"text": text, "sources": sources}, 1800)
 
     return _answer(
@@ -222,7 +223,8 @@ def assist(request, task):
         return _error("Zu viele Anfragen. Bitte versuche es später noch einmal.", 429)
 
     if task == "search":
-        return _stream(_search_answer(text[:300], request.POST.get("context", "")))
+        return _stream(_search_answer(
+            text[:300], request.POST.get("context", ""), request.POST.get("about", "")[:300]))
     if task == "translate":
         return _stream(_answer(
             prompts.translate_messages(text, source, target), temperature=0.2, max_tokens=2500

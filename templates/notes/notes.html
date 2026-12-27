@@ -1,8 +1,7 @@
-{% extends "base.html" %}{% block title %}Notizen – JDS{% endblock %}{% block content %}
+{% extends "base.html" %}{% block title %}Notizen – JDS{% endblock %}{% block find_fields %}{% if archived %}<input type="hidden" name="archive" value="1">{% endif %}{% endblock %}{% block content %}
 <div class="ios-section">
     <div class="page-head"><div><h1>{% if archived %}Archiv{% else %}Notizen{% endif %}</h1><p id="saveState">Änderungen werden automatisch gespeichert.</p></div>
-        <div class="page-actions"><form method="GET"><input type="search" name="q" value="{{ query }}" class="ios-input slim" placeholder="Notizen durchsuchen" aria-label="Notizen durchsuchen">{% if archived %}<input type="hidden" name="archive" value="1">{% endif %}</form>
-        <a href="{% if archived %}{% url 'notes_home' %}{% else %}?archive=1{% endif %}" class="ios-btn">{% if archived %}Zurück zu Notizen{% else %}Archiv{% endif %}</a></div></div>
+        <div class="page-actions"><a href="{% if archived %}{% url 'notes_home' %}{% else %}?archive=1{% endif %}" class="ios-btn">{% if archived %}Zurück zu Notizen{% else %}Archiv{% endif %}</a></div></div>
     {% if not archived %}<form method="POST" action="{% url 'note_create' %}" class="ios-card note-new">{% csrf_token %}
         <input type="text" name="title" maxlength="300" placeholder="Titel" aria-label="Titel">
         <textarea name="content" id="newNote" rows="2" placeholder="Neue Notiz schreiben" aria-label="Neue Notiz"></textarea>

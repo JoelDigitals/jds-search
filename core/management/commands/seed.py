@@ -47,7 +47,7 @@ class Command(BaseCommand):
             {
                 "url": "https://www.jds-search.com",
                 "title": "JDS Search – Deine Suchmaschine",
-                "description": "JDS Search ist eine intelligente Suchmaschine von Joel Digital Systems.",
+                "description": "JDS Search ist eine intelligente Suchmaschine von Joel Digitals.",
                 "category": "JDS",
             },
             {
@@ -101,7 +101,7 @@ class Command(BaseCommand):
             {
                 "url": "https://www.jds-search.com/jdai",
                 "title": "JDAI – Dein KI-Assistent",
-                "description": "JDAI ist der persönliche KI-Assistent von Joel Digital Systems. Hilft bei Fragen, Terminen und mehr.",
+                "description": "JDAI ist der persönliche KI-Assistent von Joel Digitals. Hilft bei Fragen, Terminen und mehr.",
                 "category": "JDS",
             },
             {

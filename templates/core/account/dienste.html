@@ -1,0 +1,11 @@
+{% extends "core/account/base.html" %}{% block account %}
+<h1>Mail, Kalender und Maps</h1><p class="acc-intro">Gilt für alle JDS-Dienste in diesem Browser und wird sofort gespeichert.</p>
+<section class="acc-card"><h2>Mail</h2><div class="set-row"><span><b>Verbundene Postfächer</b><small>{% for box in mailboxes %}{{ box.address }}{% if not forloop.last %}, {% endif %}{% empty %}Noch keines, zum Beispiel von Gmail{% endfor %}</small></span><a href="{% url 'mail_accounts' %}" class="ios-btn">Verwalten</a></div>
+<div class="set-row"><label for="jds-dense"><b>Abstand der Zeilen</b><small>„Kompakt“ zeigt mehr Nachrichten auf einmal.</small></label><select id="jds-dense" class="ios-select" data-pref="jds-dense" data-default="0"><option value="0">Standard</option><option value="1">Kompakt</option></select></div>
+</section>
+<section class="acc-card"><h2>Kalender</h2><div class="set-row"><label for="jds-cal"><b>Startansicht</b><small>Damit öffnet sich der Kalender.</small></label><select id="jds-cal" class="ios-select" data-pref="jds-cal" data-default="last"><option value="last">Zuletzt benutzt</option><option value="month">Monat</option><option value="week">Woche</option><option value="day">Tag</option><option value="list">Termine</option></select></div>
+</section>
+<section class="acc-card"><h2>Maps</h2><div class="set-row"><label for="jds-travel"><b>Bevorzugtes Verkehrsmittel</b><small>Damit plant JDS Maps neue Routen.</small></label><select id="jds-travel" class="ios-select" data-pref="jds-travel" data-default="last"><option value="last">Zuletzt benutzt</option><option value="car">Auto</option><option value="transit">Bus und Bahn</option><option value="bike">Fahrrad</option><option value="foot">Zu Fuß</option></select></div>
+</section>
+
+{% endblock %}

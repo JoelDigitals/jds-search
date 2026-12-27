@@ -1,0 +1,7 @@
+{% if instant %}<section class="instant" data-instant>{% if instant.kind == 'weather' %}
+<p>{{ instant.label }}</p><div class="instant-now"><span aria-hidden="true">{{ instant.sign }}</span><strong>{{ instant.degrees }} °C</strong><div><b>{{ instant.sky }}</b><small>Regen {{ instant.rain|default_if_none:"0" }} %, Luftfeuchte {{ instant.humidity }} %, Wind {{ instant.wind }} km/h</small></div></div>
+<ol class="instant-days">{% for day in instant.days %}<li><b>{{ day.name }}</b><span title="{{ day.sky }}">{{ day.sign }}</span><span>{{ day.high }}° <small>{{ day.low }}°</small></span></li>{% endfor %}</ol><small>Quelle: <a href="https://open-meteo.com/" rel="noopener">Open-Meteo</a></small>
+{% else %}<p>{{ instant.label }}</p><strong>{{ instant.value }}</strong>{% if instant.note %}<small>{{ instant.note }}</small>{% endif %}{% if instant.again %}<a href="?q={{ query|urlencode }}" class="ios-btn ios-btn-sm">Noch einmal</a>{% endif %}{% endif %}</section>{% endif %}
+{% if about %}<section class="about" data-about>{% if about.image %}<img src="{{ about.image }}" alt="{{ about.title }}" referrerpolicy="no-referrer">{% endif %}<h2>{{ about.title }}</h2>{% if about.kind %}<p class="about-kind">{{ about.kind }}</p>{% endif %}
+<p>{{ about.text }} <a href="{{ about.url }}" rel="noopener">Wikipedia</a></p>{% if about.facts %}<dl>{% for label, text in about.facts %}<div><dt>{{ label }}:</dt> <dd>{{ text }}</dd></div>{% endfor %}</dl>{% endif %}
+<small>Text: Wikipedia, CC BY-SA 4.0. Daten: Wikidata.</small></section>{% endif %}

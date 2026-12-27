@@ -72,9 +72,9 @@ class OAuthTests(TestCase):
         url = self.start(app)
         token = self.exchange(app, secret, self.code(self.allow(url))["code"][0]).json()["access_token"]
         self.assertIn("code", self.code(self.client.get(url)))
-        self.assertContains(self.client.get("/profile/"), "Verbundene Websites")
+        self.assertContains(self.client.get("/profile/sicherheit/"), "Verbundene Websites")
         self.client.post("/oauth/disconnect/", {"app": app.pk})
-        self.assertNotContains(self.client.get("/profile/"), "Verbundene Websites")
+        self.assertNotContains(self.client.get("/profile/sicherheit/"), "Verbundene Websites")
         self.assertEqual(self.client.get("/oauth/userinfo/", headers={"authorization": f"Bearer {token}"}).status_code, 401)
         self.assertEqual(self.client.get(url).status_code, 200)
 

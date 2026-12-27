@@ -1,6 +1,8 @@
 """Fills the web index. Respects robots.txt and noindex, and never reaches the internal network."""
 import hashlib
+import html
 import logging
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -8,16 +10,18 @@ from urllib.parse import urljoin, urlsplit
 
 from django.core.cache import cache
 from django.db import connections
+from django.utils import timezone
 
 from insights.audit import parse_robots
 from insights.fetch import FetchError, fetch
 
 from . import metadata
-from .models import CrawlLog, DomainVerification, SearchIndex
+from .models import CrawlLog, DomainVerification, SearchIndex, Sitemap
 
 logger = logging.getLogger(__name__)
 
 AGENT = "Mozilla/5.0 (compatible; JDSCrawler/3.0; +https://jds-search.de)"
+LOC = re.compile(r"<loc>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</loc>", re.S)
 CATEGORY_RULES = [
     (["wikipedia.org", "wiki"], "Wissen"),
     (["github.com", "gitlab.com", "stackoverflow.com", "pypi.org", "npmjs.com", "python.org", "django"], "Entwicklung"),
@@ -97,6 +101,32 @@ def _absolute(base, href):
         return ""
 
 
+def read_url(url, rules):
+    """Reads one page and logs it: (entry or None, reason, links). rules: robots.txt files read so far."""
+    started, error, entry, links = time.monotonic(), "", None, []
+    try:
+        root = "{0.scheme}://{0.netloc}".format(urlsplit(url))
+        if root not in rules:
+            try:
+                rules[root] = parse_robots(fetch(root + "/robots.txt", AGENT))
+            except FetchError:
+                rules[root] = parse_robots(None)
+        if rules[root].can_fetch("JDSCrawler", url):
+            entry, error, links = index_page(url)
+        else:
+            error = "robots.txt"
+    except FetchError as exc:
+        error = str(exc)
+    except Exception as exc:
+        logger.exception("Crawling failed")
+        error = type(exc).__name__
+    CrawlLog.objects.create(
+        url=url[:2000], status_code=200 if entry else None, pages_indexed=int(bool(entry)), error=error,
+        duration_ms=int((time.monotonic() - started) * 1000),
+    )
+    return entry, error, links
+
+
 def crawl(starts, depth=1, limit=50, delay=1.0, same_site=False, report=lambda text: None):
     """Returns the indexed entries."""
     queue, seen, rules, entries, tried = [(url, 0) for url in starts], set(), {}, [], 0
@@ -107,29 +137,9 @@ def crawl(starts, depth=1, limit=50, delay=1.0, same_site=False, report=lambda t
             continue
         seen.add(url.rstrip("/"))
         tried += 1
-        started, error, entry, links = time.monotonic(), "", None, []
-        try:
-            root = "{0.scheme}://{0.netloc}".format(urlsplit(url))
-            if root not in rules:
-                try:
-                    rules[root] = parse_robots(fetch(root + "/robots.txt", AGENT))
-                except FetchError:
-                    rules[root] = parse_robots(None)
-            if rules[root].can_fetch("JDSCrawler", url):
-                entry, error, links = index_page(url)
-            else:
-                error = "robots.txt"
-        except FetchError as exc:
-            error = str(exc)
-        except Exception as exc:
-            logger.exception("Crawling failed")
-            error = type(exc).__name__
+        entry, error, links = read_url(url, rules)
         if entry:
             entries.append(entry)
-        CrawlLog.objects.create(
-            url=url[:2000], status_code=200 if entry else None, pages_indexed=int(bool(entry)), error=error,
-            duration_ms=int((time.monotonic() - started) * 1000),
-        )
         report(f"[{len(entries)}] {entry.title[:70] if entry else error}  {url[:100]}")
         if level < depth:
             queue += [(link, level + 1) for link in list(dict.fromkeys(links))[:25] if link.rstrip("/") not in seen]
@@ -173,14 +183,70 @@ def latest_news(limit=12):
     return sorted(rows, key=lambda row: row.meta.get("published", ""), reverse=True)[:limit]
 
 
-def crawl_later(domain):
-    """Reads a confirmed website in the background."""
+def _in_background(work):
     def run():
         try:
-            crawl([f"https://{domain}/"], depth=2, limit=25, delay=0.5, same_site=True)
+            work()
         except Exception:
             logger.exception("Reading a confirmed website failed")
         finally:
             connections.close_all()
 
     threading.Thread(target=run, daemon=True).start()
+
+
+SITEMAP_PAGES = 100  # pages read after a sitemap was sent in
+
+
+def read_sitemap(sitemap):
+    """Saves what the sitemap says and returns its addresses, those missing in the index first."""
+    host, addresses, waiting, error = sitemap.site.host, [], [sitemap.url], ""
+    for number in range(6):  # an index may lead to further sitemaps
+        if not waiting:
+            break
+        try:
+            page = fetch(waiting.pop(0), AGENT)
+        except FetchError as exc:
+            error = error or str(exc)
+            continue
+        found = [html.unescape(text.strip()) for text in LOC.findall(page.text)]
+        found = [url for url in found if _host(url) == host or _host(url).endswith("." + host)]
+        if page.status != 200:
+            error = error or f"Die Sitemap antwortet mit HTTP {page.status}."
+        elif "<sitemapindex" in page.text:
+            waiting += found
+        elif "<urlset" in page.text:
+            addresses += found
+        else:
+            error = error or "Unter dieser Adresse liegt keine XML-Sitemap."
+    addresses = list(dict.fromkeys(addresses))
+    sitemap.found, sitemap.error, sitemap.read_at = len(addresses), "" if addresses else error[:200], timezone.now()
+    if not addresses and not error:
+        sitemap.error = f"Die Sitemap enthält keine Adressen von {host}."
+    sitemap.save()
+    known = set(SearchIndex.objects.filter(url__in=addresses[:5000]).values_list("url", flat=True))
+    return sorted(addresses[:5000], key=lambda url: url in known)
+
+
+def crawl_later(addresses):
+    _in_background(lambda: crawl(addresses[:SITEMAP_PAGES], depth=0, limit=SITEMAP_PAGES, delay=0.5))
+
+
+def read_website(site):
+    """Start page with its links, and every sitemap that is known or named in robots.txt."""
+    start = f"https://{site.domain}/"
+    try:
+        named = parse_robots(fetch(start + "robots.txt", AGENT)).site_maps() or []
+    except FetchError:
+        named = []
+    for url in named[:5]:
+        if len(url) <= 500 and (_host(url) == site.host or _host(url).endswith("." + site.host)):
+            Sitemap.objects.get_or_create(site=site, url=url)
+    addresses = [url for sitemap in site.sitemaps.all()[:10] for url in read_sitemap(sitemap)]
+    crawl([start], depth=2, limit=25, delay=0.5, same_site=True)
+    if addresses:
+        crawl(addresses[:SITEMAP_PAGES], depth=0, limit=SITEMAP_PAGES, delay=0.5)
+
+
+def read_website_later(site):
+    _in_background(lambda: read_website(site))

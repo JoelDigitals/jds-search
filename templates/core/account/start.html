@@ -1,0 +1,7 @@
+{% extends "core/account/base.html" %}{% block account %}
+<div class="acc-me"><span class="ios-avatar">{{ user.username|slice:":1"|upper }}</span><h1>Willkommen, {{ user.get_full_name|default:user.username }}</h1>
+<p>Verwalte deine Daten, deine Sicherheit und wie JDS für dich aussieht.</p></div>
+<div class="acc-cards">{% for key, name, icon, text in sections %}<a href="{% url 'settings' key %}" class="acc-card"><i><svg class="ic"><use href="#i-{{ icon }}"/></svg></i><span><b>{{ name }}</b><small>{{ text }}</small></span></a>
+{% endfor %}</div>
+<div class="acc-foot">{% if user.is_staff %}<a href="{% url 'search_admin' %}" class="ios-btn">Suchindex</a>{% endif %}<a href="{% url 'logout' %}" class="ios-btn">Abmelden</a></div>
+{% endblock %}

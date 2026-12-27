@@ -1,0 +1,7 @@
+{% extends "search/console/base.html" %}{% load static %}{% block console %}
+<h1>News</h1><p class="acc-intro">Bring deine Artikel in den News-Tab der Suche.</p>
+<section class="acc-card"><h2>News-Tag einbauen</h2><p class="hint">Füge diese Zeile auf jeder Artikelseite in den &lt;head&gt; ein. Neue Artikel erscheinen dann meist nach wenigen Minuten.</p>
+<pre class="code">&lt;script defer src="{{ site_url }}/static/js/news.js"&gt;&lt;/script&gt;</pre>
+<p class="hint">Der Artikel braucht <code>og:type</code> „article“, <code>article:published_time</code> oder <code>NewsArticle</code> von schema.org. Der Tag setzt keine Cookies.</p></section>
+<section class="acc-card"><h2>Deine Artikel</h2><ul class="con-list">{% for page in articles %}<li><a href="{{ page.url }}"><b>{{ page.title|truncatechars:80 }}</b><small>{{ page.meta.published|default:page.url }}</small></a></li>{% empty %}<li class="hint">Noch keine Artikel mit News-Tag.</li>{% endfor %}</ul></section>
+{% endblock %}

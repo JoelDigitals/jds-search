@@ -1,0 +1,12 @@
+{% extends "search/console/base.html" %}{% load static %}{% block console %}
+<h1>URL-Prüfung</h1><p class="acc-intro">Prüfe, ob eine Seite in der JDS-Suche steht, und melde sie neu an.</p>
+<form method="GET" class="acc-card in-add"><label for="u">Adresse</label><div><input id="u" name="url" class="ios-input" value="{{ url|default:'' }}" placeholder="https://{{ site.host }}/" autocapitalize="off" autocomplete="off" required><button class="ios-btn">Prüfen</button></div></form>
+{% if url %}<section class="acc-card"><h2>{% if page %}<svg class="ic con-ok"><use href="#i-search"/></svg>Die Seite steht in der Suche{% else %}<svg class="ic con-bad"><use href="#i-warn"/></svg>Die Seite steht nicht in der Suche{% endif %}</h2><p class="hint con-url">{{ url }}</p>
+{% if reason %}<div class="alert bad">{{ reason }}</div>{% endif %}
+<dl class="set-facts">{% if page %}<div><dt>Titel</dt><dd>{{ page.title }}</dd></div><div><dt>Beschreibung</dt><dd>{{ page.description|truncatechars:200|default:"Fehlt" }}</dd></div><div><dt>Sprache</dt><dd>{{ page.meta.language|default:"Fehlt" }}</dd></div><div><dt>Vorschaubild</dt><dd>{% if page.meta.image %}Vorhanden{% else %}Fehlt{% endif %}</dd></div><div><dt>Strukturierte Daten</dt><dd>{{ page.meta.types|join:", "|default:"Fehlen" }}</dd></div>
+<div><dt>Aufgenommen am</dt><dd>{{ page.indexed_at|date:"j. F Y" }}</dd></div>{% endif %}
+<div><dt>Zuletzt gelesen</dt><dd>{% if log %}{{ log.created_at|date:"j. F Y, H:i" }} Uhr{% else %}Noch nie{% endif %}</dd></div>
+<div><dt>Letzte 30 Tage</dt><dd>{{ numbers.clicks }} Klicks, {{ numbers.impressions }} Impressionen</dd></div></dl>
+<form method="POST" class="con-act">{% csrf_token %}<input type="hidden" name="url" value="{{ url }}"><button class="ios-btn ios-btn-blue">{% if page %}Neu einlesen{% else %}In die Suche aufnehmen{% endif %}</button></form></section>
+<p class="hint">Soll eine Seite verschwinden? Setze <code>&lt;meta name="robots" content="noindex"&gt;</code> und lies sie hier neu ein. Dann entfernt JDS sie aus dem eigenen Index.</p>{% endif %}
+{% endblock %}

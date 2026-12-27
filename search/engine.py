@@ -560,18 +560,70 @@ def collect_news_hits(query_lower, words):
     return hits
 
 
-def collect_hits(query, user_lat=None, user_lng=None, live=True, batches=1, special=""):
-    """special: key of SPECIAL_SITES; the live results then come from these websites only."""
+class Search:
+    """What was typed, split into words and commands: "exact text", -without, site:, -site:, filetype:"""
+
+    COMMAND = re.compile(r'(-?)"([^"]+)"|(-?)(site|filetype|ext):(\S+)|(?<!\S)-([^\s"-]\S*)', re.I)
+
+    def __init__(self, query):
+        self.phrases, self.without, self.sites, self.not_sites, self.filetype = [], [], [], [], ""
+
+        def take(match):
+            minus, phrase, no, command, value, word = match.groups()
+            if phrase:
+                (self.without if minus else self.phrases).append(normalize_text(phrase))
+                return " " if minus else f" {phrase} "
+            if word:
+                self.without.append(normalize_text(word))
+            elif command.lower() == "site":
+                host = re.sub(r"^https?://|^www\.|/.*$", "", value.lower())
+                (self.not_sites if no else self.sites).append(host)
+            else:
+                self.filetype = value.lower().lstrip(".")
+            return " "
+
+        words = self.COMMAND.sub(take, query)
+        self.text = " ".join(words.split()) or " ".join(self.sites) or query
+        self.commands = bool(self.phrases or self.without or self.sites or self.not_sites or self.filetype)
+        # The provider understands quotes; the websites are handed over separately.
+        self.web = " ".join([self.text if not self.phrases else re.sub(r"-?\b(site|filetype|ext):\S+", "", query, flags=re.I),
+                             f"filetype:{self.filetype}" if self.filetype else ""]).strip()
+
+    def fits(self, hit):
+        if not self.commands:
+            return True
+        text = normalize_text(f"{hit['title']} {hit['description']}")
+        host = (hit.get("domain") or "").lower().removeprefix("www.")
+
+        def among(sites):
+            return any(host == site or host.endswith("." + site) for site in sites)
+
+        return not (
+            any(re.search(rf"\b{re.escape(word)}", text) for word in self.without if word)
+            or (self.sites and (hit["type"] != "web" or not among(self.sites))) or among(self.not_sites)
+            or (self.filetype and not hit["url"].lower().split("?")[0].endswith("." + self.filetype))
+            # The provider has checked the whole page, here is only a part of it.
+            or (not hit.get("provider") and any(phrase not in text for phrase in self.phrases))
+        )
+
+
+def collect_hits(query, user_lat=None, user_lng=None, live=True, batches=1, special="", only=(), since="", web_query=""):
+    """special: key of SPECIAL_SITES; the live results then come from these websites only.
+
+    only, since: see web_search.search_web. web_query: text for the provider if it differs.
+    """
     query_lower = normalize_text(query)
     words = query_words(query)
     if not words:
         return []
     pending = None
     if live and live_search.is_configured():
-        if special:
-            pending = _live_pool.submit(live_search.search_web, query, 20, only=SPECIAL_SITES[special])
+        options = {"since": since} if since else {}
+        asked = web_query or query
+        if special or only:
+            pending = _live_pool.submit(live_search.search_web, asked, 20, only=only or SPECIAL_SITES[special], **options)
         else:
-            pending = _live_pool.submit(live_search.search_batches, query, batches=batches)
+            pending = _live_pool.submit(live_search.search_batches, asked, batches=batches, **options)
     business_hits = collect_business_hits(query_lower, words, user_lat, user_lng)
     product_hits = collect_product_hits(query_lower, words)
     hits = collect_web_hits(query, query_lower, words, pending.result() if pending else [])
@@ -751,6 +803,10 @@ def autocomplete_items(query, user=None):
         seen.add(key)
         items.append({"text": text, "type": kind, "meta": meta})
 
+    if not query and user is not None and user.is_authenticated:
+        for past in SearchQuery.objects.filter(user=user).values_list("query", flat=True)[:30]:
+            add(past, "Verlauf")
+        return items[:8]
     if len(query) < 2:
         return items
 
@@ -785,10 +841,15 @@ def autocomplete_items(query, user=None):
     for city, count in city_counter.most_common(3):
         add(city, "Ort", f"{count} Unternehmen")
 
+    titles = (re.split(r" [–—|·•:-] ", row.title)[0] for row, _document in web_index()[0] if needle in row.title.lower())
+    for title in list(dict.fromkeys(title for title in titles if needle in title.lower() and len(title) <= 60))[:5]:
+        add(title, "")
+
     if user is not None and user.is_authenticated:
         own = SearchQuery.objects.filter(user=user, query__icontains=query)
-        for past in own.values_list("query", flat=True)[:4]:
-            add(past, "Verlauf")
+        past = [text for text in dict.fromkeys(own.values_list("query", flat=True)[:20])][:4]
+        items = [item for item in items if item["text"] not in past]
+        items[:0] = [{"text": text, "type": "Verlauf", "meta": ""} for text in past]
 
     return items[:10]
 

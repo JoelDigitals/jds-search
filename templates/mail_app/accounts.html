@@ -11,12 +11,13 @@
         <button class="ios-btn ios-btn-blue" data-post="{% url 'mail_google' %}">Mit Google verbinden</button></div>{% endif %}
     <form method="POST" class="ios-card" autocomplete="off">{% csrf_token %}
         <h2>Anderes Postfach</h2>
-        {% if error %}<div class="alert bad">{{ error }}</div>{% endif %}
+        {% if error %}<div class="alert bad">{{ error }}{% if "Gmail" in error %} <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">App-Passwort bei Google erstellen</a>{% endif %}</div>{% endif %}
         <div class="ios-input-group"><label for="ma">E-Mail-Adresse</label><input id="ma" type="email" name="address" class="ios-input" value="{{ form.address }}" placeholder="name@gmx.de" required></div>
         <div class="ios-input-group"><label for="mk">Anbieter</label><select id="mk" name="kind" class="ios-input"><option value="">Automatisch erkennen</option>{% for key, name in providers %}<option value="{{ key }}"{% if form.kind == key %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
         <div class="ios-input-group"><label for="mp">App-Passwort</label><input id="mp" type="password" name="password" class="ios-input" autocomplete="new-password" required></div>
         <button class="ios-btn ios-btn-blue">Verbinden</button>
-        <p class="hint">Erstelle beim Anbieter ein App-Passwort und schalte dort IMAP ein. JDS speichert es verschlüsselt. Outlook und Hotmail gehen noch nicht.{% if not smtp %} Über diese Postfächer kannst du im Moment nur empfangen{% if google %}, senden geht mit Gmail über Google{% endif %}.{% endif %}</p>
+        <p class="hint">Für Gmail brauchst du die Bestätigung in zwei Schritten und ein <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">App-Passwort von Google</a>, nicht dein normales Passwort.</p>
+        <p class="hint">Bei anderen: Erstelle beim Anbieter ein App-Passwort und schalte dort IMAP ein. JDS speichert es verschlüsselt. Outlook und Hotmail gehen noch nicht.{% if not smtp %} Über diese Postfächer kannst du im Moment nur empfangen{% if google %}, senden geht mit Gmail über Google{% endif %}.{% endif %}</p>
     </form>{% endif %}
     {% if not address %}{% include "mail_app/_address_form.html" %}{% endif %}
 </div>{% endblock %}

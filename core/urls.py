@@ -1,5 +1,5 @@
 from django.urls import path
-from . import app_views, auth_views, views
+from . import app_views, auth_views, settings_views, views
 
 urlpatterns = [
     path("", views.landing, name="landing"),
@@ -21,6 +21,11 @@ urlpatterns = [
     path("translate/", views.translate_view, name="translate"),
     path("news/ping/", views.news_ping, name="news_ping"),
     path("news/", views.news_view, name="news"),
-    path("profile/", views.profile_view, name="profile"),
+    path("impressum/", views.legal_view, {"page": "imprint"}, name="imprint"),
+    path("nutzungsbedingungen/", views.legal_view, {"page": "terms"}, name="terms"),
+    path("profile/", settings_views.settings_view, name="profile"),
+    path("profile/data/", settings_views.data_export, name="data_export"),
+    path("profile/delete/", settings_views.account_delete, name="account_delete"),
+    path("profile/<slug:section>/", settings_views.settings_view, name="settings"),
     path("developer/", views.developer_view, name="developer"),
 ]

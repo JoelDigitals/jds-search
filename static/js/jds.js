@@ -16,6 +16,12 @@
   };
   // Choices made before there was a cookie move along.
   ['jds-theme', 'jds-ck'].forEach(function (k) { var v = store.get(k); if (v) store.set(k, v); });
+  JDS.pref = function (k) { return store.get(k); };
+  JDS.showTheme = function () {
+    var t = store.get('jds-theme');
+    if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', t);
+  };
   JDS.csrf = function () { return document.body.dataset.csrf; };
   JDS.esc = function (s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -152,10 +158,17 @@
       if ((!drop || drop.dataset.drop !== d.id) && !d.contains(t)) d.classList.remove('show');
     });
     if (drop) document.getElementById(drop.dataset.drop).classList.toggle('show');
+    /* Setting "open results in a new tab" */
+    var hit = t.closest('.serp-page a[href^="http"]');
+    if (hit && hit.host !== location.host && store.get('jds-newtab') === '1') { hit.target = '_blank'; hit.rel = 'noopener'; }
     if (t.closest('[data-theme-toggle]')) {
       var next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
       document.documentElement.setAttribute('data-theme', next); store.set('jds-theme', next);
     }
+    /* The menu button of the header hides the side bar; on phones it slides in. */
+    var small = innerWidth < 769, open = document.body.classList.contains('side-open');
+    if (t.closest('#sideMenu')) document.body.classList.toggle(small ? 'side-open' : 'side-closed');
+    else if (open && !t.closest('[data-side]')) { e.preventDefault(); document.body.classList.remove('side-open'); }
     if (t.closest('[data-cookie-ok]')) { store.set('jds-ck', '1'); document.getElementById('cbar').style.display = 'none'; }
     if (as) { e.preventDefault(); assist(as); }
     /* Actions that change data are sent as POST with CSRF token. */
@@ -170,6 +183,7 @@
     }
   });
   document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') document.body.classList.remove('side-open');
     if (e.key === 'Escape') document.querySelectorAll('.ios-apps-drop.show,.ios-prof-drop.show').forEach(function (d) { d.classList.remove('show'); });
   });
   /* Adds a button to every password field that shows what was typed. */
@@ -215,4 +229,19 @@
   addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); installer = e; if (install) install.hidden = false; });
   addEventListener('appinstalled', function () { if (install) install.hidden = true; });
   if (install) install.addEventListener('click', function () { if (installer) { installer.prompt(); installer = null; install.hidden = true; } });
+
+  /* Settings kept in the browser: switches store 1 or 0, "data-off" means off until chosen. */
+  document.querySelectorAll('[data-pref]').forEach(function (field) {
+    var key = field.dataset.pref, value = store.get(key), box = field.type === 'checkbox';
+    if (box) field.checked = value ? value === '1' : !('off' in field.dataset);
+    else field.value = value || field.dataset.default;
+    field.addEventListener('change', function () {
+      store.set(key, box ? (field.checked ? '1' : '0') : field.value);
+      if (key === 'jds-theme') JDS.showTheme();
+      else document.documentElement.setAttribute('data-' + key.slice(4), box ? (field.checked ? '1' : '0') : field.value);
+    });
+  });
+  document.querySelectorAll('form[data-ask]').forEach(function (form) {
+    form.addEventListener('submit', function (e) { if (!confirm(form.dataset.ask)) e.preventDefault(); });
+  });
 })();

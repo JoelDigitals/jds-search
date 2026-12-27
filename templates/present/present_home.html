@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Unternehmen finden: Profile und Bewertungen – JDS{% endblock %}{% block description %}Unternehmen mit Adresse, Öffnungszeiten, Leistungen und Bewertungen finden oder ein eigenes Profil anlegen.{% endblock %}
+{% block find_fields %}{% if active_cat %}<input type="hidden" name="cat" value="{{ active_cat }}">{% endif %}{% if sort %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}{% if open_only %}<input type="hidden" name="open" value="1">{% endif %}{% endblock %}
 {% block content %}
 <div class="present-page">
     <div class="present-head">
@@ -13,13 +14,6 @@
         </div>
     </div>
 
-    <form method="GET" class="present-search">
-        <input type="text" name="q" value="{{ query }}" class="ios-input" placeholder="Name, Kategorie, Leistung oder Ort suchen" autocomplete="off">
-        {% if active_cat %}<input type="hidden" name="cat" value="{{ active_cat }}">{% endif %}
-        <input type="hidden" name="sort" value="{{ sort }}">
-        {% if open_only %}<input type="hidden" name="open" value="1">{% endif %}
-        <button type="submit" class="ios-btn ios-btn-blue">Suchen</button>
-    </form>
 
     <div class="present-toolbar">
         <div class="present-cats">

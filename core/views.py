@@ -6,13 +6,9 @@ from django.conf import settings
 from django.http import Http404, HttpResponse, JsonResponse
 from django.templatetags.static import static
 from django.shortcuts import render, redirect
-from django.contrib.auth import logout, update_session_auth_hash
-from django.contrib.auth.models import User
+from django.contrib.auth import logout
 from django.contrib import messages
-from django.contrib.auth.decorators import login_required
-from core import joel_digitals, oauth
-from core.models import AppLink
-from core.utils import MIN_PASSWORD
+from core import oauth
 from core.news_data import NEWS_ARTICLES
 from core.seo import FAQ, website_schema
 
@@ -37,6 +33,10 @@ def app_manifest(request, key):
     for icon in data["icons"]:
         icon["src"] = static(f"apps/{icon['src']}")
     return JsonResponse(data, content_type="application/manifest+json")
+
+
+def legal_view(request, page):
+    return render(request, f"core/{page}.html", {"legal": page})
 
 
 def logout_view(request):
@@ -71,56 +71,6 @@ def news_ping(request):
     except ValueError:
         pass  # no valid address
     return HttpResponse(status=204, headers={"Access-Control-Allow-Origin": "*"})
-
-
-@login_required
-def profile_view(request):
-    from search.models import SearchQuery
-    from mail_app.models import Email
-    from planner.models import Event
-    from jdai.models import ChatSession
-    from api.models import APIKey
-
-    api_keys = []
-    search_count = mail_count = event_count = chat_count = 0
-
-    if request.user.is_authenticated:
-        api_keys = APIKey.objects.filter(user=request.user, is_active=True)
-
-        if request.method == "POST":
-            email = request.POST.get("email", "").strip()
-            password = request.POST.get("password", "")
-            user = request.user
-            if email and User.objects.filter(email__iexact=email).exclude(pk=user.pk).exists():
-                messages.error(request, "Diese E-Mail-Adresse gehört schon zu einem anderen Konto.")
-                return redirect("profile")
-            if email:
-                user.email = email
-            if password and len(password) < MIN_PASSWORD:
-                messages.error(request, f"Das neue Passwort braucht mindestens {MIN_PASSWORD} Zeichen.")
-                return redirect("profile")
-            if password:
-                user.set_password(password)
-                update_session_auth_hash(request, user)
-            user.save()
-            messages.success(request, "Gespeichert.")
-            return redirect("profile")
-
-        search_count = SearchQuery.objects.filter(user=request.user).count()
-        mail_count = Email.objects.filter(user=request.user).count()
-        event_count = Event.objects.filter(calendar__user=request.user).count()
-        chat_count = ChatSession.objects.filter(user=request.user).count()
-
-    return render(request, "core/profile.html", {
-        "api_keys": api_keys,
-        "app_link": AppLink.objects.filter(user=request.user).first(),
-        "app_ready": joel_digitals.configured(),
-        "connected": oauth.connected_apps(request.user),
-        "search_count": search_count,
-        "mail_count": mail_count,
-        "event_count": event_count,
-        "chat_count": chat_count,
-    })
 
 
 def developer_view(request):

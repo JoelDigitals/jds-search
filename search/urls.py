@@ -1,5 +1,7 @@
 from django.urls import path
-from . import views
+from django.views.generic import RedirectView
+
+from . import console, views
 
 urlpatterns = [
     path("", views.search_home, name="search_home"),
@@ -8,9 +10,9 @@ urlpatterns = [
     path("history/delete/<int:pk>/", views.history_delete, name="history_delete"),
     path("admin/", views.admin_index, name="search_admin"),
     path("admin/delete/<int:pk>/", views.delete_index, name="search_delete"),
-    path("verify/", views.verify_domain, name="verify_domain"),
-    path("verify/<int:pk>/", views.verify_check, name="verify_check"),
-    path("verify/<int:pk>/read/", views.verify_read, name="verify_read"),
+    path("extra/", views.extra, name="search_extra"),
+    path("click/", console.click, name="search_click"),
+    path("verify/", RedirectView.as_view(pattern_name="console_home")),
     path("ads/", views.ads_home, name="ads_home"),
     path("ads/create/", views.ads_create, name="ads_create"),
     path("ads/suggest/", views.ads_suggest, name="ads_suggest"),

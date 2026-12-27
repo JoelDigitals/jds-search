@@ -22,6 +22,10 @@ class DomainVerification(models.Model):
         super().save(*args, **kwargs)
 
     @property
+    def host(self):
+        return self.domain.removeprefix("www.")
+
+    @property
     def dns_record(self):
         return f"jds-verification={self.token}"
 
@@ -35,6 +39,41 @@ class DomainVerification(models.Model):
 
     def __str__(self):
         return f"{self.domain} ({self.status})"
+
+
+class SearchAppearance(models.Model):
+    """How often a page of a confirmed website was shown and opened for a query on one day. Nothing about the visitor."""
+
+    site = models.ForeignKey(DomainVerification, on_delete=models.CASCADE, related_name="appearances")
+    day = models.DateField()
+    query = models.CharField(max_length=200, blank=True)
+    url = models.CharField(max_length=500)
+    key = models.CharField(max_length=40, unique=True)  # hash of the four fields above
+    impressions = models.PositiveIntegerField(default=0)
+    clicks = models.PositiveIntegerField(default=0)
+    positions = models.PositiveIntegerField(default=0)  # sum, for the average
+
+    class Meta:
+        indexes = [models.Index(fields=["site", "day"])]
+
+    def __str__(self):
+        return f"{self.day} {self.query}"
+
+
+class Sitemap(models.Model):
+    site = models.ForeignKey(DomainVerification, on_delete=models.CASCADE, related_name="sitemaps")
+    url = models.CharField(max_length=500)
+    found = models.PositiveIntegerField(default=0)
+    error = models.CharField(max_length=200, blank=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["url"]
+        constraints = [models.UniqueConstraint(fields=["site", "url"], name="one_sitemap_per_site")]
+
+    def __str__(self):
+        return self.url
 
 
 class SearchIndex(models.Model):

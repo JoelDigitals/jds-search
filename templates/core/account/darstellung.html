@@ -1,0 +1,10 @@
+{% extends "core/account/base.html" %}{% block account %}
+<h1>Darstellung</h1><p class="acc-intro">Gilt für alle JDS-Dienste in diesem Browser und wird sofort gespeichert.</p>
+<section class="acc-card"><h2>Design</h2><div class="set-row"><label for="jds-theme"><b>Hell oder dunkel</b><small>„Wie das Gerät“ wechselt automatisch mit.</small></label><select id="jds-theme" class="ios-select" data-pref="jds-theme" data-default="auto"><option value="auto">Wie das Gerät</option><option value="light">Hell</option><option value="dark">Dunkel</option></select></div>
+</section>
+<section class="acc-card"><h2>Lesbarkeit</h2><div class="set-row"><label for="jds-size"><b>Schriftgröße</b><small>Vergrößert Texte und Inhalte.</small></label><select id="jds-size" class="ios-select" data-pref="jds-size" data-default="1"><option value="1">Standard</option><option value="2">Groß</option><option value="3">Sehr groß</option></select></div>
+<label class="set-row"><span><b>Links unterstreichen</b><small>So erkennst du sie auch ohne Farbe.</small></span><input type="checkbox" class="switch" data-pref="jds-links" data-off></label>
+<label class="set-row"><span><b>Bewegungen reduzieren</b><small>Schaltet Übergänge und Animationen ab.</small></span><input type="checkbox" class="switch" data-pref="jds-calm" data-off></label>
+</section>
+
+{% endblock %}

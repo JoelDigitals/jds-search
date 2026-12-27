@@ -1,8 +1,0 @@
-{% extends "base.html" %}{% block title %}Domain bestätigen – JDS{% endblock %}{% block content %}
-<div class="ios-form-page"><h2>Domain bestätigen</h2><p class="lead">Zeig, dass dir eine Domain gehört. Bestätigte Seiten bekommen in der Suche ein Häkchen.</p>
-    <div class="ios-card"><form method="POST">{% csrf_token %}
-        <div class="ios-input-group"><label for="d">Domain</label><input id="d" type="text" name="domain" class="ios-input" placeholder="meine-domain.de" required></div>
-        <div class="ios-input-group"><label for="m">Methode</label><select id="m" name="method" class="ios-select"><option value="dns">DNS-TXT-Eintrag (empfohlen)</option><option value="meta">Meta-Tag</option><option value="file">HTML-Datei</option></select></div>
-        <button class="ios-btn ios-btn-blue">Weiter</button></form></div>
-    {% if verifications %}<h2 class="sub-h">Deine Domains</h2>{% for v in verifications %}<div class="ios-card list-row"><div><strong>{{ v.domain }}</strong><small class="{% if v.status == 'verified' %}ok{% else %}wait{% endif %}">{% if v.status == 'verified' %}Bestätigt{% else %}Ausstehend{% endif %}</small></div><a href="{% url 'verify_check' v.pk %}" class="ios-btn ios-btn-sm">Prüfen</a></div>{% endfor %}{% endif %}
-</div>{% endblock %}

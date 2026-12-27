@@ -41,7 +41,6 @@ def search_api(request):
 
     SearchQuery.objects.create(
         query=query,
-        ip_address=request.META.get("REMOTE_ADDR", ""),
         results_count=total,
     )
 

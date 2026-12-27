@@ -226,4 +226,4 @@ class AppTests(TestCase):
         self.client.post("/login/", {"username": "mia"})
         self.assertNotContains(self.client.get("/login/password/"), "Passwort vergessen")
         self.client.force_login(self.mia)
-        self.assertNotContains(self.client.get("/profile/"), "Joel-Digitals-App")
+        self.assertNotContains(self.client.get("/profile/sicherheit/"), "Joel-Digitals-App")

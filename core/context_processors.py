@@ -66,6 +66,35 @@ def web_app(request):
     return {"web_app": {"name": name, "manifest": manifest, "icon": icon}}
 
 
+# Services with a header of their own, built like the one of Gmail: prefix, name, icon, start page, menu, search field.
+APP_BARS = (
+    ("/mail/", "Mail", "i-mail", "mail_home", "sideMenu", "E-Mails durchsuchen"),
+    ("/planner/", "Kalender", "i-calendar", "planner_home", "calMenu", ""),
+    ("/notes/", "Notizen", "i-note", "notes_home", "", "Notizen durchsuchen"),
+    ("/marketplace/", "Markt", "i-cart", "marketplace_home", "", "Produkte suchen"),
+    ("/present/", "Present", "i-store", "present_home", "", "Name, Kategorie, Leistung oder Ort suchen"),
+    ("/jdai/", "JDAI", "i-ai", "jdai_home", "sideMenu", ""),
+    ("/news/", "News", "i-news", "news", "", "Nachrichten suchen"),
+    ("/translate/", "Übersetzer", "i-translate", "translate", "", ""),
+    ("/insights/", "Insights", "i-chart", "insights_home", "", ""),
+    ("/console/", "Search Console", "i-globe", "console_home", "", ""),
+    ("/search/ads/", "Ads", "i-ads", "ads_home", "", ""),
+)
+
+
+def app_bar(request):
+    for prefix, name, icon, home, menu, placeholder in APP_BARS:
+        if request.path.startswith(prefix):
+            search = reverse("search_home" if home == "news" else home)
+            if home == "mail_home" and getattr(request.resolver_match, "url_name", "") == "mail_folder":
+                search = request.path  # stay in the open folder
+            return {"app_bar": {
+                "name": name, "icon": icon, "home": reverse(home), "menu": menu, "placeholder": placeholder,
+                "search": search, "news": home == "news", "settings": reverse("mail_accounts" if home == "mail_home" else "profile"),
+            }}
+    return {"app_bar": None}
+
+
 def seo(request):
     from core.seo import is_indexable, site_url
 

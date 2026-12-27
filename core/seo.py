@@ -8,7 +8,7 @@ from django.utils.safestring import mark_safe
 # Personal pages and tools; everything else is meant to be found.
 PRIVATE_PREFIXES = (
     "/login/", "/password/", "/register/", "/logout/", "/oauth/", "/profile/", "/developer/", "/mail/", "/planner/", "/notes/",
-    "/marketplace/cart/", "/marketplace/create/", "/present/my/", "/insights/", "/search/history/",
+    "/marketplace/cart/", "/marketplace/create/", "/present/my/", "/insights/", "/console/", "/search/history/",
     "/search/verify/", "/search/ads/", "/search/wallet/", "/search/admin/", "/search/dns-guide/",
 )
 # Invented sample businesses must not end up in Google.
@@ -44,7 +44,7 @@ def json_ld(data):
 FAQ = [
     ("Was ist JDS Search?",
      "JDS Search ist eine deutschsprachige Suche für Webseiten, Unternehmen, Produkte und News. Dazu gehören ein "
-     "KI-Assistent, Karten, Mail, Kalender, Notizen und ein Marktplatz."),
+     "KI-Assistent, Karten, Mail, Kalender, Notizen und ein Marktplatz. Entwickelt wird JDS Search von Joel Digitals."),
     ("Wie kommt mein Unternehmen in die Suche?",
      "Lege ein Konto an und erstelle unter Present ein Profil mit Kategorie, Adresse und Öffnungszeiten. Sobald du es "
      "veröffentlichst, erscheint es in der Suche und auf der Karte."),
@@ -62,8 +62,8 @@ def website_schema(request):
     return json_ld({"@graph": [
         {"@type": "WebSite", "@id": f"{site}/#website", "name": "JDS Search", "url": f"{site}/", "inLanguage": "de",
          "publisher": owner},
-        {"@type": "Organization", **owner, "name": "Joel Digital Systems", "alternateName": "JDS", "url": f"{site}/",
-         "logo": f"{site}/static/icon-192.png", "email": "admin@jds-search.de"},
+        {"@type": "Organization", **owner, "name": "Joel Digitals", "url": "https://joel-digitals.de/",
+         "logo": f"{site}/static/icon-192.png", "email": "info@joel-digitals.com"},
         {"@type": "FAQPage", "@id": f"{site}/#faq", "mainEntity": [
             {"@type": "Question", "name": question, "acceptedAnswer": {"@type": "Answer", "text": answer}}
             for question, answer in FAQ

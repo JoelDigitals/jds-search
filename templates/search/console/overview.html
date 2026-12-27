@@ -1,0 +1,11 @@
+{% extends "search/console/base.html" %}{% load static %}{% block console %}
+<h1>Übersicht</h1><p class="acc-intro">So steht {{ site.host }} in der JDS-Suche da.</p>
+<section class="acc-card in-main con-sum"><header><h2>Leistung, letzte 30 Tage</h2><a href="{% url 'console_performance' site.pk %}">Bericht öffnen</a></header>
+<div class="in-tiles">{% for t in tiles %}<div><span>{{ t.label }}</span><strong>{{ t.value }}</strong>{% include "insights/_delta.html" %}</div>{% endfor %}</div></section>
+<div class="acc-cards">
+<a class="acc-card" href="{% url 'console_pages' site.pk %}"><i><svg class="ic"><use href="#i-copy"/></svg></i><span><b>{{ indexed }} Seite{{ indexed|pluralize:"n" }} in der Suche</b><small>{% if problems %}{{ problems }} nicht aufgenommen{% else %}Keine Fehler beim Einlesen{% endif %}</small></span></a>
+<a class="acc-card" href="{% url 'console_sitemaps' site.pk %}"><i><svg class="ic"><use href="#i-grid"/></svg></i><span><b>{% if sitemaps %}{{ sitemaps }} Sitemap{{ sitemaps|pluralize:"s" }}{% else %}Keine Sitemap{% endif %}</b><small>{% if sitemaps %}Eingereicht{% else %}Reiche eine ein, damit JDS alle Seiten findet{% endif %}</small></span></a>
+<a class="acc-card" href="{% url 'console_improve' site.pk %}"><i><svg class="ic"><use href="#i-up"/></svg></i><span><b>{% if improvements %}{{ improvements }} Verbesserung{{ improvements|pluralize:"en" }}{% else %}Nichts zu verbessern{% endif %}</b><small>Titel, Beschreibungen, Bilder und Daten</small></span></a>
+<a class="acc-card" href="{% if insights %}{% url 'insights_site' insights.key %}{% else %}{% url 'insights_home' %}{% endif %}"><i><svg class="ic"><use href="#i-chart"/></svg></i><span><b>Insights</b><small>{% if insights %}Besuche und SEO-Prüfung{% else %}Miss auch die Besuche auf deiner Website{% endif %}</small></span></a></div>
+<section class="acc-card con-top"><h2>Häufigste Suchanfragen</h2>{% for row in queries %}<div class="set-row"><span>{{ row.query }}</span><small>{{ row.n }} Klick{{ row.n|pluralize:"s" }}, {{ row.shown }} Impression{{ row.shown|pluralize:"en" }}</small></div>{% empty %}<p class="hint">Noch keine Daten. JDS zählt ab der Bestätigung mit, sobald deine Seiten in den Treffern erscheinen.</p>{% endfor %}</section>
+{% endblock %}

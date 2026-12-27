@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% load search_extras %}
-{% block title %}{% if query %}{{ query }} – JDS Suche{% else %}Entdecken – JDS{% endif %}{% endblock %}{% block description %}Webseiten, Unternehmen, Produkte und News durchsuchen und nach Bewertung, Entfernung oder Öffnungszeit filtern.{% endblock %}
+{% load search_extras static %}
+{% block title %}{{ query }} – JDS Suche{% endblock %}{% block description %}Webseiten, Unternehmen, Produkte und News durchsuchen und nach Bewertung, Entfernung oder Öffnungszeit filtern.{% endblock %}
 {% block extra_head %}
 {% if map_points %}<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>{% endif %}
 {% endblock %}
-{% block topbar_class %}has-search{% endblock %}{% block topbar_nav %}{% endblock %}{% block topbar_search %}{% include "search/_bar.html" %}{% endblock %}
+{% block topbar_class %}has-search{% endblock %}{% block topbar_search %}{% include "search/_bar.html" %}{% endblock %}
 {% block content %}
 {% if query %}
 <div class="serp-page">
@@ -36,6 +36,9 @@
                 <option value="reviews" {% if sort == "reviews" %}selected{% endif %}>Beliebteste</option>
                 <option value="distance" {% if sort == "distance" %}selected{% endif %}>Entfernung</option>
             </select>
+        </label>
+        <label class="serp-select-label">Zeitraum
+            <select name="since" class="serp-select" onchange="this.form.submit()"><option value="">Beliebig</option>{% for key, label in since_labels %}<option value="{{ key }}"{% if key == since %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
         </label>
         {% if show_business_filters %}
         <label class="serp-select-label">Bewertung
@@ -82,6 +85,7 @@
 
     {% for ad in ads %}{% include "search/_ad.html" %}{% endfor %}
 
+    {% if extra %}<div id="serpInstant"></div>{% endif %}
     {% if answer %}
     <section class="serp-ai" id="serpAi" aria-label="KI-Antwort" aria-live="polite">
         <div class="serp-ai-head"><svg class="ic"><use href="#i-ai"/></svg><span>Übersicht mit KI</span></div>
@@ -105,7 +109,7 @@
         <div class="hits-head"><h2>{{ section.label }}</h2>{% if section.more_url and section.type != "web" %}<a href="{{ section.more_url }}">Alle {{ section.count }} anzeigen</a>{% endif %}</div>
         <div class="hits-list">{% for hit in section.hits %}{% include "search/_hit.html" %}{% if section.type == "web" and images and forloop.counter == strip_after %}
         <div class="strip"><div class="hits-head"><h2>Bilder</h2><a href="{{ images_url }}">Alle Bilder</a></div>
-        <div class="strip-row">{% for image in images|slice:":10" %}{% include "search/_image.html" %}{% endfor %}</div></div>{% endif %}{% endfor %}</div>
+        <div class="strip-row">{% for image in images|slice:":10" %}{% include "search/_image.html" %}{% endfor %}</div></div>{% endif %}{% if section.type == "web" and forloop.counter == strip_after %}<section class="serp-ask" id="serpAsk" hidden><h2>Ähnliche Fragen</h2></section>{% endif %}{% endfor %}</div>
     </section>
     {% endfor %}
     {% if results %}
@@ -122,7 +126,7 @@
     {% endif %}
 
     {% if page_links %}
-    <nav class="ios-pages" aria-label="Seiten"><div class="pages-logo" aria-hidden="true"><span>J</span>DS</div>
+    <nav class="ios-pages" aria-label="Seiten"><div class="pages-logo brand" aria-hidden="true"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-jds"/></svg></span>JDS</div>
         {% if prev_url %}<a href="{{ prev_url }}" class="ios-page" aria-label="Vorherige Seite">Zurück</a>{% endif %}
         {% for p in page_links %}{% if p.gap %}<span class="serp-gap">…</span>{% elif p.current %}<span class="ios-page current">{{ p.number }}</span>{% else %}<a href="{{ p.url }}" class="ios-page">{{ p.number }}</a>{% endif %}{% endfor %}
         {% if next_url %}<a href="{{ next_url }}" class="ios-page" aria-label="Nächste Seite">Weiter</a>{% endif %}
@@ -149,77 +153,10 @@
     {% endif %}
     {% if answer and not live_url %}{{ query|json_script:"serpQuery" }}{{ ai_context|json_script:"serpContext" }}{% endif %}
     {% endif %}
-    {% if not query %}
-    <div class="serp-discover">
-        <div class="serp-hero">
-            <h1>Was möchtest du finden?</h1>
-            <p>JDS durchsucht Webseiten, Unternehmen, Orte, Produkte und News – mit Karte, Öffnungszeiten und Business-Profilen.</p>
-            <div class="serp-hero-stats">
-                <span><strong>{{ stats.web }}</strong>Webseiten</span>
-                <span><strong>{{ stats.businesses }}</strong>Unternehmen</span>
-                <span><strong>{{ stats.places }}</strong>Orte auf der Karte</span>
-                <span><strong>{{ stats.products }}</strong>Produkte</span>
-                <span><strong>{{ stats.reviews }}</strong>Bewertungen</span>
-                <span><strong>{{ stats.cities }}</strong>Städte</span>
-            </div>
-        </div>
-        <div class="serp-discover-grid">
-            <section class="serp-card">
-                <h3>Beliebte Suchen</h3>
-                <div class="serp-chip-wrap">{% for term in popular_terms %}<a href="?q={{ term|urlencode }}" class="ios-tag">{{ term }}</a>{% endfor %}</div>
-            </section>
-            <section class="serp-card">
-                <h3>Top-Unternehmen</h3>
-                {% for b in top_businesses %}
-                <a href="{{ b.url }}" class="serp-mini-biz">
-                    <div class="serp-mini-logo">{{ b.name|slice:":1" }}</div>
-                    <div style="flex:1;min-width:0;">
-                        <div class="serp-mini-name">{{ b.name }}</div>
-                        <div class="serp-mini-meta">{{ b.category }}{% if b.city %} · {{ b.city }}{% endif %}</div>
-                    </div>
-                    {% if b.rating %}<div class="serp-mini-rating"><span class="serp-stars">★</span>{{ b.rating_text }}</div>{% endif %}
-                </a>
-                {% empty %}<p class="serp-muted">Noch keine Business-Profile veröffentlicht.</p>{% endfor %}
-            </section>
-            <section class="serp-card">
-                <h3>Neu auf JDS</h3>
-                {% for b in new_businesses %}
-                <a href="{{ b.url }}" class="serp-mini-biz">
-                    <div class="serp-mini-logo">{{ b.name|slice:":1" }}</div>
-                    <div style="flex:1;min-width:0;">
-                        <div class="serp-mini-name">{{ b.name }}</div>
-                        <div class="serp-mini-meta">{{ b.category }}{% if b.city %} · {{ b.city }}{% endif %}{% if b.today_hours %} · Heute {{ b.today_hours }}{% endif %}</div>
-                    </div>
-                    {% if b.rating_text %}<div class="serp-mini-rating"><span class="serp-stars">★</span>{{ b.rating_text }}</div>{% endif %}
-                </a>
-                {% empty %}<p class="serp-muted">Noch keine neuen Profile.</p>{% endfor %}
-            </section>
-            <section class="serp-card">
-                <h3>Städte</h3>
-                <div class="serp-chip-wrap">{% for c in cities %}<a href="{{ c.url }}" class="ios-tag">{{ c.name }} <span class="serp-cat-count">{{ c.count }}</span></a>{% empty %}<p class="serp-muted">Noch keine Städte erfasst.</p>{% endfor %}</div>
-            </section>
-            {% if recent_searches %}
-            <section class="serp-card">
-                <h3>Zuletzt gesucht</h3>
-                <div class="serp-chip-wrap">{% for term in recent_searches %}<a href="?q={{ term|urlencode }}" class="ios-tag">{{ term }}</a>{% endfor %}</div>
-            </section>
-            {% endif %}
-            <section class="serp-card">
-                <h3>Kategorien</h3>
-                <div class="serp-chip-wrap">{% for c in top_categories %}<a href="{{ c.url }}" class="ios-tag">{{ c.name }} <span class="serp-cat-count">{{ c.count }}</span></a>{% empty %}<p class="serp-muted">Noch keine Kategorien.</p>{% endfor %}</div>
-            </section>
-            <section class="serp-card serp-cta">
-                <h3>Orte &amp; Karten</h3>
-                <p>Finde Unternehmen in deiner Nähe auf der interaktiven Karte – mit Bewertungen, Öffnungszeiten und Route.</p>
-                <a href="{% url 'maps_view' %}" class="ios-btn ios-btn-blue ios-btn-sm">Karte öffnen</a>
-            </section>
-        </div>
-    </div>
-    {% endif %}
 </main>
 
-{% if query and page == 1 and active_type != "images" %}{% if map_points or knowledge %}
-<aside class="serp-aside">
+{% if query and page == 1 and active_type != "images" %}{% if map_points or knowledge or extra %}
+<aside class="serp-aside">{% if extra %}<div id="serpAbout"></div>{% endif %}
     {% if map_points %}
     <section class="serp-card serp-map-card">
         <div class="serp-card-head"><h3>Karte</h3><a href="{{ maps_url }}">Große Karte</a></div>
@@ -263,24 +200,45 @@
     </section>
     {% endif %}
 
-    <section class="serp-card serp-cta">
+    {% if knowledge %}<section class="serp-card serp-cta">
         <h3>Dein Unternehmen bei JDS</h3>
         <p>Erstelle ein Business-Profil mit Öffnungszeiten, Karte, Leistungen und Bewertungen.</p>
         <a href="{% url 'my_profile' %}" class="ios-btn ios-btn-blue ios-btn-sm">Profil erstellen</a>
-    </section>
+    </section>{% endif %}
 </aside>
 {% endif %}{% endif %}
 </div>
-{% if query %}<footer class="serp-foot"><div>Deutschland</div><nav aria-label="Fußzeile"><a href="{% url 'my_profile' %}">Unternehmen eintragen</a><a href="{% url 'ads_home' %}">Werben mit JDS</a><a href="{% url 'developer' %}">Entwickler</a><a href="{% url 'insights_home' %}">Insights</a><a href="{% url 'privacy' %}">Datenschutz</a></nav></footer></div>
+{% if query %}<footer class="serp-foot"><div>Deutschland</div><nav aria-label="Fußzeile"><a href="{% url 'my_profile' %}">Unternehmen eintragen</a><a href="{% url 'ads_home' %}">Werben mit JDS</a><a href="{% url 'developer' %}">Entwickler</a><a href="{% url 'insights_home' %}">Insights</a><a href="{% url 'imprint' %}">Impressum</a><a href="{% url 'privacy' %}">Datenschutz</a><a href="{% url 'terms' %}">Nutzungsbedingungen</a></nav></footer></div>
 <dialog class="pic-view" id="picView"><button type="button" aria-label="Schließen"><svg class="ic"><use href="#i-x"/></svg></button><img alt="" referrerpolicy="no-referrer"><div><b></b><small></small><a class="ios-btn ios-btn-blue ios-btn-sm" rel="noopener">Seite öffnen</a></div></dialog>{% endif %}
 {% endblock %}
+{% block footer %}{% if not query %}{{ block.super }}{% endif %}{% endblock %}
 {% block extra_js %}
 {% if query %}{% if live_url %}{% include "search/_google.html" with script_only=1 %}{% endif %}<script>
 function serpAnswer() {
     var waiting = document.querySelector('#serpLive .ai-dots');
     if (waiting && document.getElementById('serpAiText')) document.getElementById('serpAiText').appendChild(waiting.cloneNode(true));
     if (!document.getElementById('serpQuery')) return;
+    if (JDS.pref('jds-ai') === '0') { document.getElementById('serpAi').remove(); return; }
     function read(id) { return JSON.parse(document.getElementById(id).textContent); }
+    // Questions people also ask. An answer is only written once somebody opens it.
+    function ask(questions) {
+        var list = document.getElementById('serpAsk');
+        if (!list) return;
+        questions.map(function (q) { return q.replace(/[*\n]/g, ' ').trim(); }).filter(function (q) { return q.length > 7 && q.length < 140; }).slice(0, 4).forEach(function (q) {
+            var row = document.createElement('details'), head = document.createElement('summary'), body = document.createElement('div');
+            head.textContent = q; body.className = 'serp-ai-text'; row.append(head, body); list.appendChild(row); list.hidden = false;
+            row.addEventListener('toggle', function () {
+                if (!row.open || body.innerHTML) return;
+                var text = '', from = [];
+                body.innerHTML = '<span class="ai-dots"><i></i><i></i><i></i></span>';
+                JDS.stream('/jdai/assist/search/', { text: q, about: read('serpQuery'), context: read('serpContext') }, {
+                    sources: function (s) { from = s; },
+                    t: function (t) { text += t; body.innerHTML = JDS.markdown(text.split(/\n?\s*\**FRAGEN:/)[0], from); },
+                    end: function () { if (!text) body.textContent = 'Dazu gibt es gerade keine Antwort.'; }
+                });
+            });
+        });
+    }
     var box = document.getElementById('serpAi'), out = document.getElementById('serpAiText'), before = out.innerHTML;
     var list = document.getElementById('serpAiSources'), text = '', sources = [], failed = false;
     out.innerHTML = '<span class="ai-dots"><i></i><i></i><i></i></span>';
@@ -289,14 +247,15 @@ function serpAnswer() {
         t: function (t) {
             var facts = box.querySelector('.serp-ai-facts');
             if (facts) facts.remove();
-            text += t; out.innerHTML = JDS.markdown(text, sources);
+            text += t; out.innerHTML = JDS.markdown(text.split(/\n?\s*\**FRAGEN:/)[0], sources);
         },
         error: function () { failed = true; },
         end: function () {
             // Without a model the short overview of the hits stays. Without that there is nothing to show.
             if (!text) { if (before.trim()) out.innerHTML = before; else box.remove(); return; }
             if (failed) return;
-            text = text.replace(/【(\d+)[^】]*】/g, '[$1]');
+            ask((text.split(/FRAGEN:\**/)[1] || '').split('|'));
+            text = text.split('FRAGEN:')[0].replace(/【(\d+)[^】]*】/g, '[$1]');
             var used = sources.filter(function (s) { return new RegExp('\\[[\\d,\\s]*\\b' + s.n + '\\b[\\d,\\s]*\\]').test(text); }).slice(0, 4);
             if (used.length) list.innerHTML = used.map(function (s) {
                 return '<a class="serp-source" href="' + JDS.esc(s.url) + '"><b>' + JDS.esc(s.title) + '</b><small>' + JDS.esc(s.label) + '</small></a>';
@@ -308,6 +267,14 @@ document.addEventListener('DOMContentLoaded', serpAnswer);
 </script>{% endif %}
 {% if query %}<script>
 (function () {
+    // Clicks on confirmed websites, for the Search Console of their owner.
+    function count(e) {
+        var hit = e.target.closest('.hit-web'), link = e.target.closest('a'), title = hit && hit.querySelector('[data-counted]');
+        if (!title || !link || link.href !== title.href || e.button > 1) return;
+        navigator.sendBeacon('/search/click/', new URLSearchParams({ q: new URLSearchParams(location.search).get('q'), url: title.getAttribute('href') }));
+    }
+    document.addEventListener('click', count);
+    document.addEventListener('auxclick', count);
     function showTools(open) {
         document.getElementById('serpFilters').hidden = !open;
         document.querySelector('.serp-tools').setAttribute('aria-expanded', open);
@@ -344,6 +311,7 @@ document.addEventListener('DOMContentLoaded', serpAnswer);
             });
             if (open) showTools(true);
             checkAll();
+            showExtra();
             serpAnswer();
         }).catch(function () {
             var ai = document.getElementById('serpAi');
@@ -354,6 +322,20 @@ document.addEventListener('DOMContentLoaded', serpAnswer);
             box.appendChild(again);
         });
     }
+    // Calculator, weather and the like, and the box on the right. The list may be replaced meanwhile, so the answer is kept.
+    var extra = null;
+    function showExtra() {
+        if (!extra) return;
+        [['serpInstant', '[data-instant]'], ['serpAbout', '[data-about]']].forEach(function (part) {
+            var place = document.getElementById(part[0]), found = extra.querySelector(part[1]);
+            if (place && found && !place.firstElementChild) place.appendChild(document.importNode(found, true));
+        });
+    }
+    if (document.getElementById('serpInstant')) fetch('/search/extra/?q=' + encodeURIComponent(new URLSearchParams(location.search).get('q')))
+        .then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) { extra = new DOMParser().parseFromString(html, 'text/html'); showExtra(); }).catch(function () {});
+    document.addEventListener('click', function (e) {
+        document.querySelectorAll('.hit-about[open]').forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
+    });
     document.addEventListener('DOMContentLoaded', loadLive);
     var view = document.getElementById('picView');
     if (!view.showModal) return;
@@ -370,63 +352,8 @@ document.addEventListener('DOMContentLoaded', serpAnswer);
     view.addEventListener('click', function (e) { if (e.target === view || e.target.closest('button')) view.close(); });
 })();
 </script>{% endif %}
+<script src="{% static 'js/suggest.js' %}"></script>
 <script>
-(function(){
-    var input=document.getElementById('serpInput');
-    var box=document.getElementById('serpAC');
-    var form=document.getElementById('serpForm');
-    if(!input||!box||!form)return;
-    var items=[],idx=-1,timer=null;
-    var clear=document.getElementById('serpClear'),mic=document.getElementById('serpMic'),Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
-    function showClear(){clear.hidden=!input.value;}
-    clear.onclick=function(){input.value='';showClear();hide();input.focus();};
-    input.addEventListener('input',showClear);showClear();
-    if(Speech){mic.hidden=false;mic.onclick=function(){
-        var rec=new Speech();rec.lang='de-DE';mic.classList.add('listening');rec.start();
-        rec.onresult=function(e){input.value=e.results[0][0].transcript;form.submit();};
-        rec.onerror=rec.onend=function(){mic.classList.remove('listening');};
-    };}
-    function hide(){box.style.display='none';box.innerHTML='';idx=-1;}
-    function renderBox(){
-        if(!items.length){hide();return;}
-        box.innerHTML='';
-        items.forEach(function(item,i){
-            var d=document.createElement('div');
-            d.className='ios-ac-item';
-            if(i===idx)d.style.background='rgba(0,122,255,0.06)';
-            var label=document.createElement('span');
-            label.className='serp-ac-text';
-            label.textContent=item.text||'';
-            d.appendChild(label);
-            var metaText=[item.type,item.meta].filter(Boolean).join(' · ');
-            if(metaText){var meta=document.createElement('span');meta.className='serp-ac-meta';meta.textContent=metaText;d.appendChild(meta);}
-            d.addEventListener('mousedown',function(e){e.preventDefault();go(i);});
-            box.appendChild(d);
-        });
-        box.style.display='block';
-    }
-    function go(i){if(i<0||i>=items.length)return;input.value=items[i].text||items[i];hide();form.submit();}
-    input.addEventListener('input',function(){
-        var q=input.value.trim();
-        clearTimeout(timer);
-        if(q.length<2){hide();return;}
-        timer=setTimeout(function(){
-            fetch('/search/autocomplete/?q='+encodeURIComponent(q))
-                .then(function(r){return r.json();})
-                .then(function(d){if(input.value.trim()!==q)return;items=(d.items&&d.items.length)?d.items:(d.suggestions||[]).map(function(t){return {text:t,type:'',meta:''};});idx=-1;renderBox();})
-                .catch(hide);
-        },180);
-    });
-    input.addEventListener('keydown',function(e){
-        if(!items.length)return;
-        if(e.key==='ArrowDown'){e.preventDefault();idx=Math.min(idx+1,items.length-1);renderBox();}
-        else if(e.key==='ArrowUp'){e.preventDefault();idx=Math.max(idx-1,0);renderBox();}
-        else if(e.key==='Enter'&&idx>=0){e.preventDefault();go(idx);}
-        else if(e.key==='Escape'){hide();}
-    });
-    document.addEventListener('click',function(e){if(!e.target.closest('.serp-search-wrap'))hide();});
-})();
-
 window.nearMe=function(){
     if(!navigator.geolocation){alert('Standortbestimmung wird nicht unterstützt.');return;}
     navigator.geolocation.getCurrentPosition(function(pos){
@@ -458,7 +385,7 @@ window.nearMe=function(){
     });
     var mapUser=JSON.parse(document.getElementById('serp-map-user').textContent||'null');
     var mapRadius=Number(JSON.parse(document.getElementById('serp-map-radius').textContent||'0'));
-    if(mapUser&&mapRadius){L.circle([mapUser.lat,mapUser.lng],{radius:mapRadius*1000,color:'#007aff',weight:1,fillColor:'#007aff',fillOpacity:0.06}).addTo(map);}
+    if(mapUser&&mapRadius){L.circle([mapUser.lat,mapUser.lng],{radius:mapRadius*1000,color:'#1f63d6',weight:1,fillColor:'#1f63d6',fillOpacity:0.06}).addTo(map);}
     if(data.length===1){map.setView([data[0].lat,data[0].lng],14);}
     else{map.fitBounds(group.getBounds().pad(0.2),{maxZoom:14});}
     setTimeout(function(){map.invalidateSize();},150);

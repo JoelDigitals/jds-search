@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% load static %}{% block title %}{{ site.host }} – Search Console{% endblock %}
+{% block topbar_search %}{% if site.status == 'verified' %}<form method="GET" action="{% url 'console_inspect' site.pk %}" class="app-find" role="search"><button aria-label="Prüfen" title="Prüfen"><svg class="ic"><use href="#i-search"/></svg></button><input type="search" name="url" value="{{ url|default:'' }}" placeholder="Adresse auf {{ site.host }} prüfen" aria-label="Adresse prüfen" autocomplete="off"></form>{% endif %}{% endblock %}
+{% block content %}<main class="acc con">
+<nav class="acc-nav" aria-label="Search Console"><a href="{% url 'console_home' %}" class="con-site" title="Website wechseln"><svg class="ic"><use href="#i-swap"/></svg><b>{{ site.host }}</b></a>
+{% if site.status == 'verified' %}{% for name, label, icon in menu %}<a href="{% url name site.pk %}"{% if name == here %} class="on" aria-current="page"{% endif %}><svg class="ic"><use href="#i-{{ icon }}"/></svg>{{ label }}</a>
+{% endfor %}{% endif %}</nav>
+<div class="acc-main">{% block console %}{% endblock %}</div></main>{% endblock %}

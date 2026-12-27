@@ -7,10 +7,11 @@
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css"/>
 <script>if (window.JDSApp) document.documentElement.classList.add('in-app')</script>
 {% endblock %}
-{% block topbar_class %}mp-top{% endblock %}{% block topbar_nav %}{% endblock %}
+{% block topbar_class %}mp-top{% endblock %}
 {% block topbar_search %}
 {% include "partials/maps-bar.html" %}
 {% endblock %}
+{% block footer %}{% endblock %}
 {% block content %}
 <h1 class="sr-only">JDS Maps</h1>
 <div class="mp" data-voice="{% static 'js/voice.js' %}" data-transit="{{ transit_url }}" data-reports="{% url 'map_reports' %}">

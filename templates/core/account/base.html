@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% block title %}{{ section_name }} – JDS-Konto{% endblock %}{% block topbar_nav %}<span class="acc-title">Konto</span>{% endblock %}{% block content %}
+<main class="acc">
+<nav class="acc-nav" aria-label="Konto"><a href="{% url 'profile' %}"{% if not section %} class="on" aria-current="page"{% endif %}><svg class="ic"><use href="#i-home"/></svg>Übersicht</a>
+{% for key, name, icon, text in sections %}<a href="{% url 'settings' key %}"{% if key == section %} class="on" aria-current="page"{% endif %}><svg class="ic"><use href="#i-{{ icon }}"/></svg>{{ name }}</a>
+{% endfor %}</nav>
+<div class="acc-main">{% block account %}{% endblock %}</div></main>{% endblock %}

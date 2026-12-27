@@ -1,0 +1,14 @@
+{% extends "search/console/base.html" %}{% load static %}{% block console %}
+<h1>Leistung</h1><p class="acc-intro">Wie oft deine Seiten in den Web-Treffern erscheinen und angeklickt werden.</p>
+<div class="in" id="insights">
+<div class="in-bar"><nav class="in-seg" aria-label="Zeitraum">{% for p in periods %}<a href="{{ p.url }}"{% if p.active %} class="on" aria-current="true"{% endif %}>{{ p.label }}</a>{% endfor %}</nav><a href="{{ csv }}" class="in-csv">Als CSV laden</a></div>
+{% if filters %}<div class="in-filters">{% for label, value, url in filters %}<a href="{{ url }}" title="Filter entfernen">{{ label }}: <b>{{ value }}</b><svg class="ic"><use href="#i-x"/></svg></a>{% endfor %}</div>{% endif %}
+<section class="acc-card in-main"><div class="in-tiles">{% for t in tiles %}{% if t.key == 'clicks' or t.key == 'impressions' %}<button type="button" data-metric="{{ t.key }}" aria-pressed="{% if forloop.first %}true{% else %}false{% endif %}">{% else %}<div>{% endif %}<span>{{ t.label }}</span><strong>{{ t.value }}</strong>{% include "insights/_delta.html" %}{% if t.key == 'clicks' or t.key == 'impressions' %}</button>{% else %}</div>{% endif %}{% endfor %}</div>
+<div class="in-legend"><span><i></i>Dieser Zeitraum</span><span><i class="old"></i>Zeitraum davor</span></div><div class="in-chart" id="chart"></div>
+<details class="in-table"><summary>Als Tabelle</summary><div><table id="table"></table></div></details></section>
+<section class="acc-card"><nav class="in-nav" aria-label="Aufteilung">{% for label, url, on in views %}<a href="{{ url }}"{% if on %} class="on" aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+{% if rows %}<div class="con-scroll"><table class="con-table"><thead><tr><th>{{ view_name }}</th><th>Klicks</th><th>Impressionen</th><th>Klickrate</th><th>Position</th></tr></thead><tbody>
+{% for row in rows %}<tr><td>{% if view == 'day' %}{{ row.value|date:"D, j. F Y" }}{% elif row.link %}<a href="{{ row.link }}">{{ row.value }}</a>{% else %}<em title="Kann persönliche Angaben enthalten">Ausgeblendet</em>{% endif %}</td><td>{{ row.clicks }}</td><td>{{ row.impressions }}</td><td>{{ row.ctr|floatformat:1 }} %</td><td>{{ row.position|floatformat:1 }}</td></tr>
+{% endfor %}</tbody></table></div>{% else %}<p class="hint">Noch keine Daten in diesem Zeitraum. JDS zählt ab der Bestätigung mit, sobald deine Seiten in den Treffern erscheinen.</p>{% endif %}</section></div>
+{{ chart|json_script:"chart-data" }}
+{% endblock %}{% block extra_js %}<script src="{% static 'js/insights-dashboard.js' %}"></script>{% endblock %}

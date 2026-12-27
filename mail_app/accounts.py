@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 import requests
 from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -40,6 +41,7 @@ PROVIDERS = {
 }
 MAX_ACCOUNTS = 5
 BATCH = 25  # mails per run
+CHUNK = 10  # mails per request to the IMAP server and per write to the database
 TIME_LIMIT = 15  # seconds per run; Render ends a request after 30
 MAX_BYTES = 300_000  # per mail; the text comes before the attachments
 PAUSE = timedelta(minutes=1)
@@ -182,6 +184,10 @@ def _gmail_new(account, deadline):
 # --- IMAP and SMTP ---
 
 def _login_error(name):
+    if name == "Gmail":
+        return AccountError(
+            "Gmail hat die Anmeldung abgelehnt. Dein normales Google-Passwort geht hier nicht: "
+            "Erstelle ein App-Passwort (16 Buchstaben) und füge es hier ein.")
     return AccountError(
         f"{name} hat die Anmeldung abgelehnt. Meist brauchst du ein App-Passwort und musst IMAP beim Anbieter einschalten.")
 
@@ -211,7 +217,7 @@ def connect(user, kind, address, password):
     if kind not in PROVIDERS:
         raise AccountError("Bitte wähle einen Anbieter aus der Liste.")
     if kind == "gmail":
-        password = password.replace(" ", "")  # Google shows app passwords in groups of four
+        password = "".join(password.split())  # Google shows app passwords in groups of four
     _close(_open(kind, address, password))
     return _save(user, address, kind, password)
 
@@ -224,6 +230,22 @@ def _part_text(message, kind):
         return part.get_content()
     except (LookupError, ValueError):  # unknown charset
         return (part.get_payload(decode=True) or b"").decode("utf-8", "replace")
+
+
+def _fetched(answer, uids):
+    """The mails of one answer: {uid: (flags, raw mail)}. The server may name uid and flags before or after the mail."""
+    found = []
+    for item in answer:
+        if isinstance(item, tuple):
+            found.append([item[0], item[1]])
+        elif item and found:
+            found[-1][0] += b" " + item
+    mails = {}
+    for about, raw in found:
+        uid = re.search(rb"\bUID (\d+)", about)
+        if uid and int(uid[1]) in uids:
+            mails[int(uid[1])] = about, raw
+    return mails
 
 
 def _imap_new(account, deadline):
@@ -242,24 +264,22 @@ def _imap_new(account, deadline):
             return
         # "n:*" always contains the newest mail, even if it is older than n.
         uids = [uid for uid in uids if uid > last][:BATCH] if last else uids[-BATCH:]
-        for uid in uids:
+        for start in range(0, len(uids), CHUNK):
             if time.monotonic() > deadline:
                 return
-            answer = box.uid("fetch", str(uid), f"(FLAGS BODY.PEEK[]<0.{MAX_BYTES}>)")[1]
-            raw = next((item for item in answer if isinstance(item, tuple)), None)
-            if raw is None:
-                continue
-            flags = b" ".join(item if isinstance(item, bytes) else item[0] for item in answer if item)
-            message = email.message_from_bytes(raw[1], policy=email.policy.default)
-            try:
-                date = parsedate_to_datetime(str(message.get("date", "")))
-            except (TypeError, ValueError):
-                date = None
-            yield f"{validity}:{uid}", {
-                "remote_id": f"{validity}:{uid}", "sender": str(message.get("from", "")),
-                "subject": str(message.get("subject", "")), "text": _part_text(message, "plain"),
-                "html": _part_text(message, "html"), "is_read": b"\\Seen" in flags, "date": date,
-            }
+            chunk = uids[start:start + CHUNK]
+            answer = box.uid("fetch", ",".join(map(str, chunk)), f"(FLAGS BODY.PEEK[]<0.{MAX_BYTES}>)")[1]
+            for uid, (flags, raw) in sorted(_fetched(answer, chunk).items()):
+                message = email.message_from_bytes(raw, policy=email.policy.default)
+                try:
+                    date = parsedate_to_datetime(str(message.get("date", "")))
+                except (TypeError, ValueError):
+                    date = None
+                yield f"{validity}:{uid}", {
+                    "remote_id": f"{validity}:{uid}", "sender": str(message.get("from", "")),
+                    "subject": str(message.get("subject", "")), "text": _part_text(message, "plain"),
+                    "html": _part_text(message, "html"), "is_read": b"\\Seen" in flags, "date": date,
+                }
     except (imaplib.IMAP4.error, OSError):
         raise AccountError(f"{PROVIDERS[account.kind][0]} hat die Verbindung unterbrochen.")
     finally:
@@ -268,24 +288,41 @@ def _imap_new(account, deadline):
 
 # --- for the views ---
 
-def _store(account, item):
+def _as_mail(account, item, now):
     from .delivery import plain_text
 
-    now = timezone.now()
     date = item["date"] or now
     if timezone.is_naive(date):
         date = timezone.make_aware(date, dt_timezone.utc)
     body = item["text"].strip() or plain_text(item["html"])
-    mail, new = Email.objects.get_or_create(account=account, remote_id=item["remote_id"], defaults={
-        "user_id": account.user_id, "recipient": account.address, "is_read": item["is_read"],
+    return min(date, now), Email(
+        account=account, remote_id=item["remote_id"], user_id=account.user_id, recipient=account.address,
+        is_read=item["is_read"],
         # PostgreSQL does not accept NUL characters.
-        "sender": (parseaddr(item["sender"])[1] or item["sender"]).replace("\0", "")[:254],
-        "subject": " ".join(item["subject"].replace("\0", "").split())[:500] or "Kein Betreff",
-        "body": body.replace("\0", "")[:200_000],
-    })
-    if new:
-        Email.objects.filter(pk=mail.pk).update(created_at=min(date, now))
-    return new
+        sender=(parseaddr(item["sender"])[1] or item["sender"]).replace("\0", "")[:254],
+        subject=" ".join(item["subject"].replace("\0", "").split())[:500] or "Kein Betreff",
+        body=body.replace("\0", "")[:200_000],
+    )
+
+
+def _store(account, items, cursor):
+    """Writes several mails at once: every query travels to the database and back. Returns the number of new mails."""
+    now = timezone.now()
+    known = set(Email.objects.filter(
+        account=account, remote_id__in=[item["remote_id"] for item in items]).values_list("remote_id", flat=True))
+    dates, mails = {}, []
+    for item in items:
+        if item["remote_id"] not in known:
+            dates[item["remote_id"]], mail = _as_mail(account, item, now)
+            mails.append(mail)
+    if mails:
+        with transaction.atomic():
+            Email.objects.bulk_create(mails)
+            for mail in mails:
+                mail.created_at = dates[mail.remote_id]  # auto_now_add has set the current time
+            Email.objects.bulk_update(mails, ["created_at"])
+    MailAccount.objects.filter(pk=account.pk).update(cursor=cursor)
+    return len(mails)
 
 
 def sync(account):
@@ -294,17 +331,28 @@ def sync(account):
     free = MailAccount.objects.filter(pk=account.pk).filter(Q(last_sync=None) | Q(last_sync__lt=now - PAUSE))
     if not free.update(last_sync=now):
         return 0  # another tab is already doing it
-    count, problem = 0, ""
+    count, problem, waiting, cursor = 0, "", [], None
+    deadline = time.monotonic() + TIME_LIMIT
     try:
-        for cursor, item in (_gmail_new if account.kind == "google" else _imap_new)(account, time.monotonic() + TIME_LIMIT):
-            count += bool(item and _store(account, item))
-            MailAccount.objects.filter(pk=account.pk).update(cursor=cursor)
+        try:
+            for cursor, item in (_gmail_new if account.kind == "google" else _imap_new)(account, deadline):
+                if item:
+                    waiting.append(item)
+                if len(waiting) == CHUNK:
+                    ready_items, waiting = waiting, []
+                    count += _store(account, ready_items, cursor)
+        finally:  # what arrived before an interruption stays
+            if cursor is not None:
+                count += _store(account, waiting, cursor)
     except AccountError as exc:
         problem = str(exc)
     except Exception:
         logger.exception("Fetching mails failed for account %s", account.pk)
         problem = "Beim Abrufen ist ein Fehler aufgetreten."
-    MailAccount.objects.filter(pk=account.pk).update(error=problem)
+    changes = {"error": problem}
+    if count and not problem and (count >= BATCH or time.monotonic() > deadline):
+        changes["last_sync"] = None  # more mails are waiting: the page asks again at once
+    MailAccount.objects.filter(pk=account.pk).update(**changes)
     return count
 
 

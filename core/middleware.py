@@ -49,7 +49,7 @@ def get_subdomain(host):
 
 # These paths belong to the whole site, even where a service could read them as a name (/present/<name>/).
 RESERVED = {config["prefix"].split("/")[1] for config in SUBDOMAIN_CONFIG.values() if "prefix" in config} | {
-    "", "admin", "app", "developer", "favicon.ico", "home", "login", "logout", "oauth", "password", "profile", "register",
+    "", "admin", "app", "console", "developer", "favicon.ico", "home", "impressum", "login", "logout", "nutzungsbedingungen", "oauth", "password", "profile", "register",
     "static", ".well-known", "robots.txt", "sitemap.xml", "llms.txt",
 }
 # Shown on settings.AUTH_HOST, whatever page asked for them.

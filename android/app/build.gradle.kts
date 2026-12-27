@@ -46,7 +46,7 @@ android {
 val webApp by tasks.registering(Sync::class) {
     val project = rootDir.parentFile
     from(project.resolve("static/js")) { include("jds.js", "maps.js", "maps-style.js", "voice.js") }
-    from(project.resolve("static/css/style.css"))
+    from(project.resolve("static/css")) { include("style.css", "inter-*.woff2") }
     from(project.resolve("templates/partials")) { include("icons.html", "maps-bar.html", "maps-body.html") }
     into(layout.buildDirectory.dir("webapp/app"))
 }

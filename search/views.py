@@ -13,7 +13,6 @@ from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.db.models import Avg, Count, F, Q
-from django.core.cache import cache
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -24,15 +23,15 @@ from django.views.decorators.http import require_POST
 
 from core.news_data import NEWS_ARTICLES
 from core.seo import DEMO_PREFIX, FAQ, site_url
-from core.utils import clean_domain, client_ip, decimal_param, int_param
+from core.utils import decimal_param, int_param
 from insights.fetch import FetchError, fetch
 from jdai import llm, prompts
 from jdai.views import _rate_limited
 from marketplace.models import Product
-from present.models import BusinessProfile, BusinessReview, city_from_address
+from present.models import BusinessProfile, city_from_address
 from . import ads as ad_tools
-from . import crawler, engine, metadata, reports, snapshot
-from .models import AdCampaign, DomainVerification, SearchIndex, SearchQuery, Wallet
+from . import console, crawler, engine, instant, metadata, reports, snapshot
+from .models import AdCampaign, SearchIndex, SearchQuery, Wallet
 
 PAGE_SIZE = 10
 LIVE_COUNT = 20  # web results per call of the search provider
@@ -52,6 +51,7 @@ TYPE_LABELS = [
 ]
 
 
+SINCE_LABELS = [("day", "Letzte 24 Stunden"), ("week", "Letzte Woche"), ("month", "Letzter Monat"), ("year", "Letztes Jahr")]
 MORE_TABS = ("product", "forum", "business", "place")  # behind "Mehr"
 
 
@@ -453,123 +453,19 @@ def _sections(hits, make_url):
     return sections
 
 
-def _start_page():
-    """Suggestions and numbers shown before anything was searched."""
-    popular_rows = (
-        SearchQuery.objects.exclude(query="")
-        .values("query")
-        .annotate(n=Count("id"))
-        .filter(n__gte=2)
-        .order_by("-n")[:8]
-    )
-    popular_terms = [row["query"] for row in popular_rows]
-    for term in [
-        "Restaurant Berlin", "Handwerker", "Friseur", "Hotel",
-        "Python", "Datenschutz", "Kaffee", "Versicherung",
-    ]:
-        if len(popular_terms) >= 8:
-            break
-        if term.lower() not in {t.lower() for t in popular_terms}:
-            popular_terms.append(term)
-
-    new_rows = (
-        BusinessProfile.objects.filter(is_published=True)
-        .select_related("user")
-        .annotate(avg_rating=Avg("reviews__rating"), review_total=Count("reviews", distinct=True))
-        .order_by("-created_at")[:4]
-    )
-    new_businesses = [
-        {
-            "name": profile.business_name,
-            "url": reverse("present_profile", args=[profile.user.username]),
-            "category": profile.category or "Unternehmen",
-            "city": profile.city,
-            "rating_text": f"{profile.avg_rating:.1f}".replace(".", ",") if profile.avg_rating else "",
-            "today_hours": profile.today_hours(),
-            "open_now": profile.is_open_now(),
-        }
-        for profile in new_rows
-    ]
-
-    city_counter = Counter()
-    for profile in BusinessProfile.objects.filter(is_published=True).only("address"):
-        city = profile.city
-        if city:
-            city_counter[city] += 1
-    cities = [
-        {"name": city, "count": count, "url": "?" + urlencode({"q": city})}
-        for city, count in city_counter.most_common(8)
-    ]
-
-    top_rows = (
-        BusinessProfile.objects.filter(is_published=True)
-        .select_related("user")
-        .annotate(avg_rating=Avg("reviews__rating"), review_total=Count("reviews", distinct=True))
-        .order_by("-avg_rating", "-updated_at")[:6]
-    )
-    top_businesses = [
-        {
-            "name": profile.business_name,
-            "url": reverse("present_profile", args=[profile.user.username]),
-            "category": profile.category or "Unternehmen",
-            "city": profile.city,
-            "rating": round(profile.avg_rating, 1) if profile.avg_rating else 0,
-            "rating_text": f"{profile.avg_rating:.1f}".replace(".", ",") if profile.avg_rating else "",
-            "reviews": profile.review_total or 0,
-            "open_now": profile.is_open_now(),
-        }
-        for profile in top_rows
-    ]
-
-    category_rows = list(
-        BusinessProfile.objects.filter(is_published=True)
-        .exclude(category="")
-        .values("category")
-        .annotate(n=Count("id"))
-        .order_by("-n")[:8]
-    )
-    if not category_rows:
-        category_rows = list(
-            SearchIndex.objects.exclude(category="")
-            .values("category")
-            .annotate(n=Count("id"))
-            .order_by("-n")[:8]
-        )
-    top_categories = [
-        {
-            "name": row["category"],
-            "count": row["n"],
-            "url": "?" + urlencode({"q": row["category"]}),
-        }
-        for row in category_rows
-    ]
-
-    stats = {
-        "web": SearchIndex.objects.count(),
-        "businesses": BusinessProfile.objects.filter(is_published=True).count(),
-        "places": BusinessProfile.objects.filter(
-            is_published=True, latitude__isnull=False, longitude__isnull=False
-        ).count(),
-        "products": Product.objects.filter(is_active=True).count(),
-        "reviews": BusinessReview.objects.count(),
-        "categories": BusinessProfile.objects.filter(is_published=True)
-        .exclude(category="").values("category").distinct().count(),
-        "cities": len(city_counter),
-    }
-    return {
-        "popular_terms": popular_terms,
-        "new_businesses": new_businesses,
-        "cities": cities,
-        "top_businesses": top_businesses,
-        "top_categories": top_categories,
-        "stats": stats,
-    }
-
-
 def search_home(request):
     started = time.perf_counter()
 
     query = request.GET.get("q", "").strip()
+    if not query:
+        return render(request, "search/home.html")
+    asked_for = engine.Search(query)
+    text = asked_for.text
+    since = request.GET.get("since", "")
+    if since not in dict(SINCE_LABELS):
+        since = ""
+    # "Auf gut Glück" opens the first hit, but only from our own pages: nobody gets to use JDS as a detour.
+    lucky = request.GET.get("lucky") == "1" and request.headers.get("Sec-Fetch-Site") in ("same-origin", "same-site")
     active_type = request.GET.get("type", "all")
     if active_type not in dict(TYPE_LABELS):
         active_type = "all"
@@ -619,6 +515,7 @@ def search_home(request):
             "type": active_type,
             "cat": active_cat,
             "sort": sort,
+            "since": since,
             "verified": "1" if verified else "",
             "open": "1" if open_only else "",
             "rating": f"{min_rating:g}" if min_rating else "",
@@ -648,7 +545,6 @@ def search_home(request):
     business_hit = None
     category_counter = Counter()
 
-    recent_searches = []
     sections = []
 
     images = []
@@ -669,11 +565,23 @@ def search_home(request):
         # Businesses are never among the live results, so these views do without them.
         asked = max(page, 1)
         own_only = active_type in ("business", "place") or open_only or min_rating or radius_km
-        if not own_only and request.GET.get("live") != "1" and engine.query_words(query) and not engine.live_search.is_ready(
-            query, batches=1 if special else batches, only=engine.SPECIAL_SITES.get(special, ()),
+        only = tuple(asked_for.sites) or engine.SPECIAL_SITES.get(special, ())
+        if not own_only and not lucky and request.GET.get("live") != "1" and engine.query_words(text) and not engine.live_search.is_ready(
+            asked_for.web, batches=1 if only else batches, only=only, since=since,
         ):
             live_url = make_url(page=page, live="1")
-        hits = engine.collect_hits(query, user_lat, user_lng, live=not (own_only or live_url), batches=batches, special=special)
+        hits = engine.collect_hits(
+            text, user_lat, user_lng, live=not (own_only or live_url), batches=batches, special=special,
+            only=tuple(asked_for.sites), since=since, web_query=asked_for.web,
+        )
+        hits = [hit for hit in hits if asked_for.fits(hit)]
+        if since:
+            oldest = time.time() - engine.live_search.SINCE_DAYS[since] * 86400
+            hits = [hit for hit in hits if hit.get("sort_ts", 0) >= oldest]
+        if lucky:
+            best = max((hit for hit in hits if hit["type"] == "web"), key=lambda hit: hit["score"], default=None)
+            if best and best["url"].startswith(("https://", "http://")):
+                return HttpResponseRedirect(best["url"])
 
         category_counter = Counter(hit["category"] for hit in hits if hit.get("category"))
 
@@ -785,17 +693,19 @@ def search_home(request):
         results = page_results
         if hits and active_type != "images":
             running = snapshot.get("ads", 60, lambda: list(AdCampaign.objects.filter(is_active=True)))
-            ads = ad_tools.pick(running, query, MAX_ADS)
+            ads = ad_tools.pick(running, text, MAX_ADS)
             if ads and not live_url:
                 AdCampaign.objects.filter(pk__in=[ad.pk for ad in ads]).update(impressions=F("impressions") + 1)
 
         if not live_url:
             SearchQuery.objects.create(
-                user=request.user if request.user.is_authenticated else None,
+                user=request.user if request.user.is_authenticated and request.COOKIES.get("jds-history") != "0" else None,
                 query=query,
-                ip_address=client_ip(request),
                 results_count=total,
             )
+            if active_type != "images":
+                shown = [hit for section in sections for hit in section["hits"]] or page_results
+                console.record(request, text, shown, 0 if sections else start)
 
         business_candidates = sorted(
             [h for h in hits if h["type"] == "business"],
@@ -806,14 +716,15 @@ def search_home(request):
         if business_hit and business_hit["score"] < 25:
             business_hit = None
         knowledge = business_hit
+        wants_answer = active_type == "all" and page == 1 and not instant.is_direct(query)
         if live_url:
-            answer = {"text": ""} if active_type == "all" and page == 1 else None
-        elif active_type == "all" and page == 1:
+            answer = {"text": ""} if wants_answer else None
+        elif wants_answer:
             answer = engine.build_ai_answer(query, hits, business_hit, business_candidates) or {"text": ""}
             ai_context = prompts.pack_search(query, sorted(hits, key=lambda h: h["score"], reverse=True)[:8])
         related_searches = engine.build_related_searches(query, category_counter)
 
-        correction = "" if live_url else engine.find_correction(query)
+        correction = "" if live_url or asked_for.commands else engine.find_correction(text)
 
         for hit in sorted(
             [h for h in hits if h["type"] == "business" and h.get("has_location")],
@@ -864,10 +775,10 @@ def search_home(request):
 
     has_filters = bool(
         active_cat or verified or open_only or min_rating or radius_km
-        or sort != "relevance" or active_type != "all" or user_lat is not None
+        or sort != "relevance" or since or active_type != "all" or user_lat is not None
     )
     reset_url = make_url(
-        type="", cat="", sort="", verified="", open="", rating="", radius="",
+        type="", cat="", sort="", since="", verified="", open="", rating="", radius="",
         lat="", lng="", page="",
     )
     open_url = make_url(open="" if open_only else "1")
@@ -882,14 +793,6 @@ def search_home(request):
     if radius_km:
         maps_params["radius"] = f"{radius_km:g}"
     maps_url = reverse("maps_view") + "?" + urlencode(maps_params)
-
-    start_page = {} if query else snapshot.get("start", 120, _start_page, stale=1800)
-    if not query:
-        if request.user.is_authenticated:
-            recent_searches = list(
-                SearchQuery.objects.filter(user=request.user)
-                .values_list("query", flat=True)[:5]
-            )
 
     query_time = f"{time.perf_counter() - started:.2f}".replace(".", ",")
 
@@ -932,20 +835,29 @@ def search_home(request):
         "radius_km": radius_km,
         "show_business_filters": active_type in ("all", "business", "place"),
         "map_user": {"lat": user_lat, "lng": user_lng} if user_lat is not None else None,
-        "recent_searches": recent_searches,
+        "since": since,
+        "since_labels": SINCE_LABELS,
+        "extra": active_type == "all" and page == 1 and not has_filters and not asked_for.commands,
         "answer": answer,
         "correction": correction,
         "related_searches": related_searches,
         "map_points": map_points,
         "knowledge": knowledge,
         "maps_url": maps_url,
-        **start_page,
     })
+
+
+def extra(request):
+    """Instant answer and box about a person, place or thing. Fetched by the result page, so that no search waits for it."""
+    query = request.GET.get("q", "").strip()[:200]
+    if not query or _rate_limited(request, "extra"):
+        return HttpResponse("")
+    return render(request, "search/_extra.html", {"instant": instant.answer(query), "about": instant.knowledge(query), "query": query})
 
 
 def autocomplete(request):
     query = request.GET.get("q", "").strip()
-    items = engine.autocomplete_items(query, request.user)
+    items = [] if request.COOKIES.get("jds-suggest") == "0" else engine.autocomplete_items(query, request.user)
     return JsonResponse({
         "suggestions": [item["text"] for item in items],
         "items": items,
@@ -964,93 +876,6 @@ def history_delete(request, pk):
     sq = get_object_or_404(SearchQuery, pk=pk, user=request.user)
     sq.delete()
     return redirect("search_history")
-
-
-# === DOMAIN VERIFICATION ===
-@login_required
-def verify_domain(request):
-    if request.method == "POST":
-        domain = clean_domain(request.POST.get("domain"))
-        method = request.POST.get("method", "dns")
-        if method not in ("dns", "meta", "file"):
-            method = "dns"
-        # The server fetches this address, so only real public host names are allowed.
-        if not domain:
-            messages.error(request, "Bitte gib eine gültige Domain ein, zum Beispiel meine-domain.de.")
-            return redirect("verify_domain")
-        if domain:
-            dv, created = DomainVerification.objects.get_or_create(
-                domain=domain, defaults={"owner": request.user, "method": method}
-            )
-            if dv.owner != request.user:
-                messages.error(request, "Diese Domain ist bereits von einem anderen Konto angemeldet.")
-                return redirect("verify_domain")
-            return render(request, "search/verify_detail.html", {"verification": dv})
-
-    verifications = DomainVerification.objects.filter(owner=request.user)
-    return render(request, "search/verify_list.html", {"verifications": verifications})
-
-
-@login_required
-def verify_check(request, pk):
-    import requests
-    dv = get_object_or_404(DomainVerification, pk=pk, owner=request.user)
-
-    verified = False
-    if dv.method == "dns":
-        try:
-            import dns.resolver
-            answers = dns.resolver.resolve(dv.domain, "TXT")
-            for a in answers:
-                if dv.token in a.to_text():
-                    verified = True
-                    break
-        except Exception:
-            pass
-    elif dv.method == "meta":
-        try:
-            r = requests.get(f"https://{dv.domain}", timeout=10, headers={"User-Agent": "JDS-Verify/1.0"})
-            if dv.token in r.text:
-                verified = True
-        except Exception:
-            pass
-    elif dv.method == "file":
-        try:
-            r = requests.get(f"https://{dv.domain}/jds-verify-{dv.token[:12]}.html", timeout=10, headers={"User-Agent": "JDS-Verify/1.0"})
-            if dv.token in r.text:
-                verified = True
-        except Exception:
-            pass
-
-    if verified:
-        dv.status = "verified"
-        dv.verified_at = timezone.now()
-        dv.save()
-        _read_website(dv)
-
-    pages = SearchIndex.objects.filter(domain__in=[dv.domain, f"www.{dv.domain}"]).defer("content")
-    return render(request, "search/verify_detail.html", {
-        "verification": dv, "check_result": verified, "pages": pages[:25] if dv.status == "verified" else [],
-    })
-
-
-def _read_website(verification):
-    """Starts reading the website, at most every ten minutes."""
-    if cache.add(f"search:crawl:{verification.pk}", 1, 600):
-        crawler.crawl_later(verification.domain)
-        return True
-    return False
-
-
-@login_required
-@require_POST
-def verify_read(request, pk):
-    dv = get_object_or_404(DomainVerification, pk=pk, owner=request.user, status="verified")
-    if _read_website(dv):
-        messages.success(request, "Deine Website wird eingelesen. Das dauert etwa eine Minute.")
-    else:
-        messages.info(request, "Deine Website wurde gerade erst eingelesen. Bitte warte zehn Minuten.")
-    return redirect("verify_check", pk=dv.pk)
 
 
 # === ADMIN (paginated) ===
@@ -1394,7 +1219,7 @@ def map_report_vote(request, pk):
 
 
 def privacy_view(request):
-    return render(request, "core/privacy.html")
+    return render(request, "core/privacy.html", {"legal": "privacy"})
 
 
 def dns_guide(request):
@@ -1412,6 +1237,7 @@ def robots_view(request):
         # Result pages: not wanted by Google, and every visit would use up the web search quota.
         "Disallow: /search/?",
         "Disallow: /search/autocomplete/",
+        "Disallow: /search/extra/",
         "",
         f"Sitemap: {sitemap_url}",
         "",
@@ -1431,7 +1257,9 @@ def llms_view(request):
         ("translate", "Übersetzer", "Texte übersetzen"),
         ("insights_home", "Insights", "Besucherstatistik und SEO-Prüfung für Websites"),
         ("api_docs", "API", "Schnittstelle für Entwickler"),
-        ("privacy", "Datenschutz und Impressum", "Betreiber und Umgang mit Daten"),
+        ("privacy", "Datenschutz", "Umgang mit Daten"),
+        ("terms", "Nutzungsbedingungen", "Regeln für die Nutzung"),
+        ("imprint", "Impressum", "Betreiber: Joel Digitals"),
     ]
     lines = ["# JDS Search", "", f"> {FAQ[0][1]}", "", "## Bereiche", ""]
     lines += [f"- [{name}]({site}{reverse(url)}): {text}" for url, name, text in pages]
@@ -1451,7 +1279,7 @@ def sitemap_view(request):
 
     for name in [
         "landing", "search_home", "jdai_home", "maps_view", "present_home", "marketplace_home",
-        "translate", "news", "insights_home", "api_docs", "privacy",
+        "translate", "news", "insights_home", "api_docs", "privacy", "terms", "imprint",
     ]:
         add(host + reverse(name))
 

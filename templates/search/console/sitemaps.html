@@ -1,0 +1,6 @@
+{% extends "search/console/base.html" %}{% load static %}{% block console %}
+<h1>Sitemaps</h1><p class="acc-intro">Eine Sitemap nennt JDS alle Seiten deiner Website.</p>
+<form method="POST" class="acc-card in-add">{% csrf_token %}<label for="u">Sitemap einreichen</label><div><input id="u" name="url" class="ios-input" value="https://{{ site.host }}/sitemap.xml" autocapitalize="off" autocomplete="off" required><button class="ios-btn ios-btn-blue">Einreichen</button></div></form>
+<section class="acc-card"><h2>Eingereicht</h2>{% for map in sitemaps %}<form method="POST" class="set-row" data-ask="Diese Sitemap entfernen?">{% csrf_token %}<input type="hidden" name="delete" value="{{ map.pk }}"><span><b class="con-url">{{ map.url }}</b><small>{% if map.error %}<span class="con-bad">{{ map.error }}</span>{% elif map.read_at %}{{ map.found }} Adresse{{ map.found|pluralize:"n" }}, gelesen am {{ map.read_at|date:"j. F Y, H:i" }} Uhr{% else %}Wird gelesen{% endif %}</small></span><button class="ios-btn ios-btn-red">Entfernen</button></form>{% empty %}<p class="hint">Noch keine Sitemap. JDS übernimmt auch die Sitemaps aus deiner robots.txt.</p>{% endfor %}</section>
+<p class="hint">Pro Durchgang liest JDS bis zu 100 Seiten, neue zuerst.</p>
+{% endblock %}

@@ -1,0 +1,12 @@
+{% extends "core/account/base.html" %}{% block account %}
+<h1>Daten und Datenschutz</h1><p class="acc-intro">Was in deinem Konto gespeichert ist und wie du es wieder loswirst.</p>
+<section class="acc-card"><h2>In deinem Konto</h2><div class="set-counts">{% for url, name, number in counts %}<a href="{% url url %}"><b>{{ number }}</b>{{ name }}</a>{% endfor %}</div></section>
+<section class="acc-card"><h2>Verlauf</h2><label class="set-row"><span><b>Suchverlauf speichern</b><small>Aus: Neue Suchen aus diesem Browser werden deinem Konto nicht zugeordnet.</small></span><input type="checkbox" class="switch" data-pref="jds-history"></label>
+<div class="set-row"><span><b>Suchverlauf löschen</b><small><a href="{% url 'search_history' %}">Ansehen und einzeln löschen</a></small></span><form method="POST" data-ask="Den ganzen Suchverlauf löschen?">{% csrf_token %}<button class="ios-btn ios-btn-red" name="action" value="history">Löschen</button></form></div>
+<div class="set-row"><span><b>Chats mit JDAI löschen</b><small><a href="{% url 'jdai_home' %}">Ansehen und einzeln löschen</a></small></span><form method="POST" data-ask="Alle Chats mit JDAI löschen?">{% csrf_token %}<button class="ios-btn ios-btn-red" name="action" value="chats">Löschen</button></form></div>
+</section>
+<section class="acc-card"><h2>Download oder Löschen</h2><div class="set-row"><span><b>Daten herunterladen</b><small>Alles aus deinem Konto als JSON-Datei, ohne Passwörter</small></span><a href="{% url 'data_export' %}" class="ios-btn" download>Herunterladen</a></div>
+<div class="set-row"><span><b>Konto löschen</b><small>Entfernt das Konto mit allen Inhalten für immer.</small></span><a href="{% url 'account_delete' %}" class="ios-btn ios-btn-red">Konto löschen</a></div>
+</section>
+<p class="hint">Mehr dazu: <a href="{% url 'privacy' %}">Datenschutz</a> und <a href="{% url 'terms' %}">Nutzungsbedingungen</a></p>
+{% endblock %}

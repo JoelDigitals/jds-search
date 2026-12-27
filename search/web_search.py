@@ -2,13 +2,17 @@ import hashlib
 import html
 import logging
 import re
+from datetime import timedelta
 from urllib.parse import urlparse
 
 import requests
 from django.conf import settings
 from django.core.cache import cache
+from django.utils import timezone
 
 logger = logging.getLogger(__name__)
+
+SINCE_DAYS = {"day": 1, "week": 7, "month": 31, "year": 366}
 
 
 def _clean_snippet(value):
@@ -51,7 +55,7 @@ def _pictures(values):
     return list(found.values())[:6]
 
 
-def _brave_search(query, count, batch=0, exclude=(), only=()):
+def _brave_search(query, count, batch=0, exclude=(), only=(), since=""):
     params = {
         "q": query + (" " + " OR ".join(f"site:{domain}" for domain in only) if only else ""),
         "count": min(max(count, 1), 20),
@@ -61,6 +65,7 @@ def _brave_search(query, count, batch=0, exclude=(), only=()):
         "ui_lang": "de-DE",
         "safesearch": "moderate",
         "text_decorations": "false",
+        **({"freshness": f"p{since[0]}"} if since else {}),
     }
     response = requests.get(
         getattr(settings, "BRAVE_SEARCH_ENDPOINT", "https://api.search.brave.com/res/v1/web/search"),
@@ -93,7 +98,7 @@ def _brave_search(query, count, batch=0, exclude=(), only=()):
     return results
 
 
-def _exa_search(query, count, batch=0, exclude=(), only=()):
+def _exa_search(query, count, batch=0, exclude=(), only=(), since=""):
     response = requests.post(
         getattr(settings, "EXA_SEARCH_ENDPOINT", "https://api.exa.ai/search"),
         json={
@@ -102,6 +107,7 @@ def _exa_search(query, count, batch=0, exclude=(), only=()):
             "userLocation": "DE",
             **({"excludeDomains": list(exclude)} if exclude else {}),
             **({"includeDomains": list(only)} if only else {}),
+            **({"startPublishedDate": (timezone.now() - timedelta(days=SINCE_DAYS[since])).isoformat()} if since else {}),
             "contents": {"text": {"maxCharacters": 500}},
         },
         headers={
@@ -131,13 +137,14 @@ def _exa_search(query, count, batch=0, exclude=(), only=()):
     return results
 
 
-def _tavily_search(query, count, batch=0, exclude=(), only=()):
+def _tavily_search(query, count, batch=0, exclude=(), only=(), since=""):
     response = requests.post(
         "https://api.tavily.com/search",
         json={"query": query[:400], "max_results": min(max(count, 1), 20), "search_depth": "basic",
               "country": "germany", "include_images": True, "include_favicon": True,
               **({"exclude_domains": list(exclude)} if exclude else {}),
-              **({"include_domains": list(only)} if only else {})},
+              **({"include_domains": list(only)} if only else {}),
+              **({"time_range": since} if since else {})},
         headers={"Authorization": f"Bearer {settings.TAVILY_API_KEY}"},
         timeout=settings.WEB_SEARCH_TIMEOUT,
     )
@@ -180,30 +187,30 @@ def is_configured():
     return bool(configured())
 
 
-def search_batches(query, count=20, batches=1):
+def search_batches(query, count=20, batches=1, **options):
     """Live web results of several calls; every further call leaves out the domains already found."""
     results = []
     for batch in range(batches):
-        found = search_web(query, count, batch, sorted({item["domain"] for item in results})[:100])
+        found = search_web(query, count, batch, sorted({item["domain"] for item in results})[:100], **options)
         if not found:
             break
         results += found
     return results
 
 
-def _cache_key(query, count, batch, only):
+def _cache_key(query, count, batch, only, since=""):
     return "jds:web-search:" + hashlib.sha256(
-        f"{settings.BRAVE_SEARCH_LANG}:{count}:{batch}:{','.join(only)}:{query.lower()}".encode()
+        f"{settings.BRAVE_SEARCH_LANG}:{count}:{batch}:{','.join(only)}:{since and since + ':'}{query.lower()}".encode()
     ).hexdigest()
 
 
-def is_ready(query, count=20, batches=1, only=()):
+def is_ready(query, count=20, batches=1, only=(), since=""):
     """True when the live results of these calls are known already, so that nobody has to wait for a provider."""
     query = (query or "").strip()
     if not query or not is_configured():
         return True
     for batch in range(batches):
-        found = cache.get(_cache_key(query, count, batch, only))
+        found = cache.get(_cache_key(query, count, batch, only, since))
         if found is None:
             return False
         if not found:
@@ -211,16 +218,16 @@ def is_ready(query, count=20, batches=1, only=()):
     return True
 
 
-def search_web(query, count=10, batch=0, exclude=(), only=()):
+def search_web(query, count=10, batch=0, exclude=(), only=(), since=""):
     """Return live web results, or [] when no provider is configured or all calls fail.
 
-    only: domains to search in.
+    only: domains to search in. since: key of SINCE_DAYS, for pages from this time only.
     """
     query = (query or "").strip()
     if not query or not is_configured():
         return []
 
-    cache_key = _cache_key(query, count, batch, only)
+    cache_key = _cache_key(query, count, batch, only, since)
     cached = cache.get(cache_key)
     if cached is not None:
         return cached
@@ -231,7 +238,7 @@ def search_web(query, count=10, batch=0, exclude=(), only=()):
         if cache.get(pause):
             continue
         try:
-            results = [item for item in search[provider](query, count, batch, exclude, only) if _readable(item, query)]
+            results = [item for item in search[provider](query, count, batch, exclude, only, since) if _readable(item, query)]
         except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError) as exc:
             # No query in the log: it is personal data.
             code = getattr(getattr(exc, "response", None), "status_code", "")

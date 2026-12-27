@@ -1,0 +1,23 @@
+{% extends "core/account/base.html" %}{% block account %}
+<h1>Sicherheit</h1><p class="acc-intro">Wer in dein Konto kommt und welche Websites es nutzen dürfen.</p>
+<section class="acc-card"><h2>Anmeldung</h2>        <details class="set-more"><summary><span><b>Passwort ändern</b><small>Danach sind alle anderen Geräte abgemeldet.</small></span></summary>
+        <form method="POST">{% csrf_token %}<input type="hidden" name="action" value="password"><input type="text" name="username" value="{{ user.username }}" autocomplete="username" hidden>
+            <div class="ios-input-group"><label for="pw">Aktuelles Passwort</label><input id="pw" type="password" name="password" class="ios-input" autocomplete="current-password" required></div>
+            <div class="set-two"><div class="ios-input-group"><label for="p1">Neues Passwort</label><input id="p1" type="password" name="new_password" class="ios-input" autocomplete="new-password" minlength="{{ minimum }}" required></div>
+            <div class="ios-input-group"><label for="p2">Neues Passwort bestätigen</label><input id="p2" type="password" name="new_password2" class="ios-input" autocomplete="new-password" minlength="{{ minimum }}" required></div></div>
+            <button class="ios-btn ios-btn-blue">Passwort ändern</button></form></details>
+        {% if app_link or app_ready %}<details class="set-more"><summary><span><b>Joel-Digitals-App</b><small>{% if app_link %}Verknüpft mit {{ app_link.email }}{% else %}Anmeldungen bestätigen und das Passwort zurücksetzen{% endif %}</small></span></summary>
+        <form method="POST" action="{% url 'app_settings' %}">{% csrf_token %}
+            {% if app_link %}<label class="auth-check"><input type="checkbox" name="confirm_login"{% if app_link.confirm_login %} checked{% endif %}> Jede Anmeldung in der App bestätigen</label>{% endif %}
+            <div class="ios-input-group"><label for="apw">Aktuelles Passwort</label><input id="apw" type="password" name="password" class="ios-input" autocomplete="current-password" required></div>
+            {% if app_link %}<button class="ios-btn ios-btn-blue" name="action" value="save">Speichern</button> <button class="ios-btn ios-btn-red" name="action" value="unlink">Verknüpfung lösen</button>
+            {% else %}<button class="ios-btn ios-btn-blue" name="action" value="link">App verknüpfen</button>{% endif %}</form></details>{% endif %}
+<div class="set-row"><span><b>Letzte Anmeldung</b><small>{% if user.last_login %}{{ user.last_login|date:'j. F Y, H:i' }} Uhr{% else %}Unbekannt{% endif %}</small></span></div>
+</section>
+<section class="acc-card"><h2>Deine Geräte</h2><form method="POST" class="set-row">{% csrf_token %}<input type="hidden" name="action" value="sessions"><span><b>{% if devices %}{{ devices }} weitere Anmeldung{{ devices|pluralize:"en" }}{% else %}Nur dieses Gerät ist angemeldet{% endif %}</b><small>Auf diesem Gerät bleibst du angemeldet.</small></span>{% if devices %}<button class="ios-btn">Andere abmelden</button>{% endif %}</form></section>
+{% if connected %}<section class="acc-card"><h2>Verbundene Websites</h2><p class="hint">Hier hast du dich mit deinem JDS-Konto angemeldet.</p>
+{% for app in connected %}<form method="POST" action="{% url 'oauth2_provider:disconnect' %}" class="set-row">{% csrf_token %}<input type="hidden" name="app" value="{{ app.pk }}"><span><b>{{ app.name }}</b><small>{{ app.host }}</small></span><button class="ios-btn ios-btn-red">Trennen</button></form>{% endfor %}</section>{% endif %}
+<section class="acc-card"><h2>Entwickler</h2><div class="set-row"><span><b>API-Schlüssel</b><small>{{ api_keys }} aktiv</small></span><a href="{% url 'developer' %}" class="ios-btn">Verwalten</a></div>
+</section>
+
+{% endblock %}

@@ -1,0 +1,5 @@
+{% extends "search/console/base.html" %}{% load static %}{% block console %}
+<h1>Verbesserungen</h1><p class="acc-intro">Was deine Treffer in der JDS-Suche besser macht.</p>
+{% for title, advice, rows in checks %}<section class="acc-card"><details class="set-more"><summary><span><b>{{ title }}</b><small>{{ advice }}</small></span><strong class="con-count">{{ rows|length }}</strong></summary><ul class="con-list">{% for page in rows|slice:":50" %}<li><a href="{% url 'console_inspect' site.pk %}?url={{ page.url|urlencode:'' }}"><b>{{ page.title|truncatechars:80 }}</b><small>{{ page.url }}</small></a></li>{% endfor %}</ul></details></section>
+{% empty %}<section class="acc-card"><p class="hint">{% if indexed %}Alle Seiten sind vollständig beschrieben.{% else %}Noch keine Seiten eingelesen.{% endif %}</p></section>{% endfor %}
+{% endblock %}

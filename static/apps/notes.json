@@ -8,7 +8,7 @@
  "scope": "/notes/",
  "display": "standalone",
  "background_color": "#ffffff",
- "theme_color": "#f59f00",
+ "theme_color": "#1f63d6",
  "icons": [
   {
    "src": "notes-192.png",

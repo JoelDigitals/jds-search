@@ -1,0 +1,8 @@
+{% extends "core/auth_base.html" %}{% block title %}Konto löschen – JDS{% endblock %}{% block head %}Konto löschen{% endblock %}{% block sub %}<p>{{ user.username }}</p>{% endblock %}{% block body %}
+<form method="POST">{% csrf_token %}<input type="text" name="username" value="{{ user.username }}" autocomplete="username" hidden>
+    <p class="auth-text">Gelöscht werden Konto, E-Mails, Termine, Notizen, Chats, Suchverlauf, Unternehmensprofil, Angebote, Bewertungen und Anzeigen. Das lässt sich nicht rückgängig machen.</p>
+    <p class="auth-text">Hochgeladene Bilder entfernen wir auf Anfrage: <a href="mailto:info@joel-digitals.com">info@joel-digitals.com</a>. Sichere vorher, was du behalten willst: <a href="{% url 'data_export' %}" download>Daten herunterladen</a></p>
+    <div class="ios-input-group"><label for="pw">Passwort</label><input id="pw" type="password" name="password" class="ios-input" autocomplete="current-password" required></div>
+    <label class="auth-check"><input type="checkbox" name="sure" required> Ja, alles endgültig löschen</label>
+    <div class="auth-actions"><a href="{% url 'settings' 'daten' %}">Abbrechen</a><button class="ios-btn ios-btn-red">Konto löschen</button></div>
+</form>{% endblock %}

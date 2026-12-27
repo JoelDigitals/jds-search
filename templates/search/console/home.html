@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block title %}Search Console – JDS{% endblock %}{% block content %}
+<div class="ios-section narrow con-home">
+<h1>Search Console</h1><p class="acc-intro">Sieh, wie deine Website in der JDS-Suche gefunden wird, und melde neue Seiten an.</p>
+{% if sites %}<section class="acc-card in-sites">{% for site in sites %}<a href="{% url 'console_site' site.pk %}"><b>{{ site.host }}</b><span>{% if site.status == 'verified' %}<strong>{{ site.clicks }}</strong> Klick{{ site.clicks|pluralize:"s" }} in 30 Tagen{% else %}Noch nicht bestätigt{% endif %}</span></a>{% endfor %}</section>{% endif %}
+<form method="POST" class="acc-card in-add">{% csrf_token %}<label for="domain">{% if sites %}Weitere Website{% else %}Website hinzufügen{% endif %}</label>
+<div><input id="domain" name="domain" class="ios-input" placeholder="meine-domain.de" autocapitalize="off" autocomplete="off" spellcheck="false" required><button class="ios-btn ios-btn-blue">Weiter</button></div></form>
+</div>{% endblock %}

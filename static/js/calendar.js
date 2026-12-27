@@ -7,7 +7,8 @@
   var DAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
   function get(k, d) { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } }
   function set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } }
-  var view = get('jds-cal-view', innerWidth < 701 ? 'list' : 'month'), day = date(S.day), mini = date(S.day), hidden = get('jds-cal-hidden', []);
+  var start = (document.cookie.match(/(?:^|; )jds-cal=(month|week|day|list)/) || [])[1];  // setting of the account
+  var view = start || get('jds-cal-view', innerWidth < 701 ? 'list' : 'month'), day = date(S.day), mini = date(S.day), hidden = get('jds-cal-hidden', []);
   var body = $('calBody'), dialog = $('calDialog'), form = $('calForm'), editing = null, query = '', loadRun = 0;
 
   /* Dates at noon, so that summer time never changes the day. */

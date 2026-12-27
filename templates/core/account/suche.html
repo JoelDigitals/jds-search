@@ -1,0 +1,10 @@
+{% extends "core/account/base.html" %}{% block account %}
+<h1>Suche und KI</h1><p class="acc-intro">Gilt für alle JDS-Dienste in diesem Browser und wird sofort gespeichert.</p>
+<section class="acc-card"><h2>Treffer</h2><label class="set-row"><span><b>In neuem Tab öffnen</b><small>Die Ergebnisseite bleibt dabei offen.</small></span><input type="checkbox" class="switch" data-pref="jds-newtab" data-off></label>
+<label class="set-row"><span><b>Vorschaubilder neben Treffern</b><small>Aus: Die Liste wird kompakter und lädt weniger Daten.</small></span><input type="checkbox" class="switch" data-pref="jds-pics"></label>
+</section>
+<section class="acc-card"><h2>Beim Suchen</h2><label class="set-row"><span><b>Vorschläge beim Tippen</b><small>Aus: Beim Tippen erscheint keine Liste mehr.</small></span><input type="checkbox" class="switch" data-pref="jds-suggest"></label>
+<label class="set-row"><span><b>KI-Antwort über den Treffern</b><small>Aus: Bei einer Suche geht nichts an die KI.</small></span><input type="checkbox" class="switch" data-pref="jds-ai"></label>
+</section>
+
+{% endblock %}

@@ -132,7 +132,7 @@ def app_settings(request):
     """Every change needs the password, so an unlocked browser is not enough to take over the account."""
     if not request.user.check_password(request.POST.get("password", "")):
         messages.error(request, "Das Passwort stimmt nicht.")
-        return redirect("profile")
+        return redirect("settings", "sicherheit")
     link = AppLink.objects.filter(user=request.user).first()
     action = request.POST.get("action")
     if action == "link" and not link:
@@ -150,7 +150,7 @@ def app_settings(request):
     elif action == "unlink" and link:
         link.delete()
         messages.success(request, "Die App ist nicht mehr verknüpft.")
-    return redirect("profile")
+    return redirect("settings", "sicherheit")
 
 
 @never_cache
@@ -158,7 +158,7 @@ def app_settings(request):
 def app_link(request):
     code = request.session.get(LINK_KEY)
     if not code:
-        return redirect("profile")
+        return redirect("settings", "sicherheit")
     if request.GET.get("status"):
         return _poll(lambda: joel_digitals.link_status(code)[0])
     error = ""
@@ -170,11 +170,11 @@ def app_link(request):
                 confirm = request.session.pop(LINK_CONFIRM, False)
                 AppLink.objects.update_or_create(user=request.user, defaults={"email": email, "confirm_login": confirm})
                 messages.success(request, f"Die App ist jetzt mit {email} verknüpft.")
-                return redirect(safe_next(request, request.session.pop(LINK_NEXT, ""), "profile"))
+                return redirect(safe_next(request, request.session.pop(LINK_NEXT, ""), "/profile/sicherheit/"))
             if state == "expired":
                 del request.session[LINK_KEY]
                 messages.error(request, "Der Code ist abgelaufen. Bitte starte noch einmal.")
-                return redirect("profile")
+                return redirect("settings", "sicherheit")
             error = "Der Code wurde in der App noch nicht eingegeben."
         except AppError as exc:
             error = str(exc)

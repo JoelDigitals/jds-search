@@ -1,7 +1,8 @@
-{% extends "base.html" %}{% block title %}{{ folder_name }} – JDS Mail{% endblock %}{% block content %}
+{% extends "base.html" %}{% block title %}{{ folder_name }} – JDS Mail{% endblock %}{% block find_fields %}{% if account %}<input type="hidden" name="account" value="{{ account.pk }}">{% endif %}{% endblock %}{% block content %}
+<a href="{% url 'mail_compose' %}" class="cal-fab" aria-label="Verfassen"><svg class="ic"><use href="#i-plus"/></svg></a>
 <div class="ios-mail-wrap">{% include "mail_app/_side.html" %}
     <div class="ios-mail-main">
-        <form method="GET" class="mail-bar"><h1>{{ folder_name }}</h1><input type="search" name="q" value="{{ query }}" class="ios-input slim" placeholder="E-Mails durchsuchen" aria-label="E-Mails durchsuchen"></form>
+        <div class="mail-bar"><h1>{{ folder_name }}</h1></div>
         {% for m in emails %}<div class="ios-mail-row{% if not m.is_read %} unread{% endif %}">
             <button class="mail-star{% if m.is_starred %} on{% endif %}" data-post="{% url 'mail_action' m.pk 'star' %}" data-next="{{ request.get_full_path }}" aria-label="Markieren" title="Markieren"><svg class="ic"><use href="#i-star"/></svg></button>
             <a href="{% url 'mail_detail' m.pk %}"><span class="ios-mail-from">{% if m.folder == 'sent' or m.folder == 'draft' %}An: {{ m.recipient|default:"(offen)" }}{% else %}{{ m.sender }}{% endif %}</span><span class="ios-mail-subj">{{ m.subject }}<em>{{ m.body|truncatechars:90 }}</em></span><span class="ios-mail-date">{{ m.created_at|date:"j. M" }}</span></a>

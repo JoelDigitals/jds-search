@@ -19,6 +19,7 @@ BUSINESS_KEYS = ("businesses", "vocabulary", "start")
 DEPENDENT_KEYS = {
     "search.SearchIndex": ("web", "vocabulary", "start"),
     "search.AdCampaign": ("ads",),
+    "search.DomainVerification": ("console",),
     "present.BusinessProfile": BUSINESS_KEYS,
     "present.BusinessService": BUSINESS_KEYS,
     "present.BusinessReview": BUSINESS_KEYS,

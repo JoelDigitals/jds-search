@@ -16,6 +16,7 @@ urlpatterns = [
     path("oauth/", include("core.oauth_urls")),
     path("", include("core.urls")),
     path("search/", include("search.urls")),
+    path("console/", include("search.console_urls")),
     path("jdai/", include("jdai.urls")),
     path("mail/", include("mail_app.urls")),
     path("planner/", include("planner.urls")),

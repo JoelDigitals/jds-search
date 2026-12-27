@@ -10,10 +10,11 @@ from urllib.parse import parse_qs, urlsplit
 import requests
 from django.contrib.auth.models import User
 from django.core.cache import cache
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
 from api.models import APIKey
+from core.settings_views import SECTIONS
 from mail_app import accounts
 from mail_app.models import Email, MailAccount, UserEmail
 from marketplace.models import CartItem, Product
@@ -24,13 +25,13 @@ from search.models import AdCampaign, DomainVerification, SearchIndex, SearchQue
 
 PUBLIC = [
     "/", "/login/", "/register/", "/translate/", "/news/", "/developer/", "/search/", "/search/?q=test",
-    "/search/maps/", "/search/privacy/", "/search/dns-guide/", "/jdai/", "/planner/", "/marketplace/",
+    "/search/maps/", "/search/privacy/", "/impressum/", "/nutzungsbedingungen/", "/search/dns-guide/", "/jdai/", "/planner/", "/marketplace/",
     "/insights/", "/present/", "/api/", "/robots.txt", "/sitemap.xml", "/api/v1/search/?q=a",
     "/api/v1/search/stats/", "/api/v1/marketplace/products/",
 ]
 PRIVATE = [
     "/profile/", "/mail/", "/mail/accounts/", "/mail/compose/", "/mail/folder/starred/", "/planner/create/", "/marketplace/create/",
-    "/marketplace/cart/", "/present/my/", "/notes/", "/search/history/", "/search/verify/", "/search/ads/",
+    "/marketplace/cart/", "/present/my/", "/notes/", "/search/history/", "/console/", "/search/ads/",
     "/search/ads/create/", "/search/wallet/topup/",
 ]
 
@@ -99,6 +100,38 @@ class PageTests(JDSTestCase):
         self.assertContains(self.client.get("/mail/"), 'href="/mail/compose/"')
         self.client.logout()
         self.assertIn("/login/?next=/mail/compose/", get("mail", "/compose/")["Location"])
+
+    def test_services_have_a_header_with_search(self):
+        for path, brand, action in (
+            ("/mail/", "JDS Mail", "/mail/"), ("/mail/folder/sent/", "JDS Mail", "/mail/folder/sent/"),
+            ("/notes/", "JDS Notizen", "/notes/"), ("/marketplace/", "JDS Markt", "/marketplace/"),
+            ("/present/", "JDS Present", "/present/"), ("/news/", "JDS News", "/search/"),
+        ):
+            page = self.client.get(path)
+            self.assertContains(page, f'aria-label="{brand}"')
+            self.assertContains(page, f'action="{action}" class="app-find"')
+            self.assertContains(page, 'type="search"', count=1)
+        for path in ("/planner/", "/jdai/", "/translate/", "/insights/"):
+            self.assertContains(self.client.get(path), 'class="app-brand"')
+        self.assertNotContains(self.client.get("/profile/"), 'class="app-brand"')
+
+    @override_settings(ALLOWED_HOSTS=["*"])
+    def test_legal_pages_can_be_reached_from_everywhere(self):
+        for path in ("/", "/mail/", "/search/", "/search/?q=test", "/search/maps/", "/marketplace/", "/jdai/", "/profile/"):
+            with self.subTest(path):
+                page = self.client.get(path, follow=True)
+                for link in ("/impressum/", "/search/privacy/", "/nutzungsbedingungen/"):
+                    self.assertContains(page, f'href="{link}"')
+        for host in ("mail", "present", "auth", "maps"):  # /present/<name>/ must not take the address
+            answer = self.client.get("/impressum/", headers={"host": f"{host}.jds-search.de"})
+            self.assertRedirects(answer, "http://jds-search.de/impressum/", fetch_redirect_response=False)
+        self.assertContains(self.client.get("/impressum/"), "Niederwiesstraße 20")
+
+    @override_settings(ALLOWED_HOSTS=["*"])
+    def test_searches_are_kept_without_ip_address(self):
+        self.client.get("/search/?q=ohne+adresse")
+        self.client.get("/api/v1/search/?q=ohne+adresse")
+        self.assertEqual({row.ip_address for row in SearchQuery.objects.filter(query="ohne adresse")}, {None})
 
     @override_settings(ALLOWED_HOSTS=["*"], SUBDOMAIN_LINKS={"*"})
     def test_links_lead_to_the_subdomains(self):
@@ -360,6 +393,88 @@ class MailTests(JDSTestCase):
         self.assertEqual(Email.objects.get().folder, "draft")
 
 
+class SettingsTests(JDSTestCase):
+    def post(self, **data):
+        return self.client.post("/profile/persoenlich/", data, follow=True)
+
+    def test_every_section_opens(self):
+        for section in SECTIONS:
+            with self.subTest(section):
+                self.assertContains(self.client.get("/profile/"), f'href="/profile/{section}/"')
+                self.assertContains(self.client.get(f"/profile/{section}/"), 'aria-current="page"')
+        self.assertEqual(self.client.get("/profile/gibtsnicht/").status_code, 404)
+
+    def test_suggestions_can_be_switched_off(self):
+        SearchQuery.objects.create(user=self.mia, query="kaffee")
+        self.assertTrue(self.client.get("/search/autocomplete/?q=kaf").json()["suggestions"])
+        self.client.cookies["jds-suggest"] = "0"
+        self.assertEqual(self.client.get("/search/autocomplete/?q=kaf").json()["suggestions"], [])
+
+    def test_mail_address_cannot_be_changed(self):
+        User.objects.filter(pk=self.mia.pk).update(email="mia@web.example")
+        page = self.post(action="name", first_name="Mia", last_name="Groß", email="neu@web.example", username="neu")
+        self.assertContains(page, "mia@web.example")
+        self.assertNotContains(page, 'name="email"')
+        self.mia.refresh_from_db()
+        self.assertEqual((self.mia.email, self.mia.username, self.mia.last_name), ("mia@web.example", "mia", "Groß"))
+
+    def test_password(self):
+        new = {"action": "password", "new_password": "neues-pw1", "new_password2": "neues-pw1"}
+        self.assertContains(self.post(**new, password="falsch"), "stimmt nicht")
+        self.assertContains(self.post(**{**new, "new_password2": "anders"}, password="geheim123"), "nicht überein")
+        self.assertContains(self.post(**{**new, "new_password": "kurz"}, password="geheim123"), "mindestens 8")
+        other = Client()
+        other.force_login(self.mia)
+        self.assertContains(self.post(**new, password="geheim123"), "ist geändert")
+        self.mia.refresh_from_db()
+        self.assertTrue(self.mia.check_password("neues-pw1"))
+        self.assertEqual((other.get("/profile/").status_code, self.client.get("/profile/").status_code), (302, 200))
+
+    def test_signing_out_other_devices(self):
+        other, tom = Client(), Client()
+        other.force_login(self.mia)
+        tom.force_login(self.tom)
+        self.post(action="sessions")
+        self.assertEqual([c.get("/profile/").status_code for c in (other, tom, self.client)], [302, 200, 200])
+
+    def test_history_can_be_switched_off_and_cleared(self):
+        SearchQuery.objects.create(user=self.tom, query="bleibt")
+        self.client.get("/search/?q=eins")
+        self.client.cookies["jds-history"] = "0"
+        self.client.get("/search/?q=zwei")
+        self.assertEqual([q.query for q in SearchQuery.objects.filter(user=self.mia)], ["eins"])
+        self.post(action="history")
+        self.assertEqual([q.query for q in SearchQuery.objects.exclude(user=None)], ["bleibt"])
+
+    def test_export_has_own_data_and_no_secrets(self):
+        Note.objects.create(user=self.mia, title="Meine")
+        Note.objects.create(user=self.tom, title="Fremde")
+        BusinessProfile.objects.create(user=self.mia, business_name="Mias Laden")
+        MailAccount.objects.create(user=self.mia, address="mia@gmail.example", kind="gmail", secret="streng-geheim")
+        text = self.client.get("/profile/data/").content.decode()
+        for word in ("Meine", "Mias Laden", "mia@gmail.example"):
+            self.assertIn(word, text)
+        for word in ("Fremde", "streng-geheim", self.mia.password):
+            self.assertNotIn(word, text)
+        self.client.logout()
+        self.assertEqual(self.client.get("/profile/data/").status_code, 302)
+
+    def test_deleting_the_account(self):
+        Note.objects.create(user=self.mia, title="Weg")
+        Note.objects.create(user=self.tom, title="Bleibt")
+        for data in ({"password": "falsch", "sure": "on"}, {"password": "geheim123"}):
+            self.client.post("/profile/delete/", data)
+            self.assertTrue(User.objects.filter(username="mia").exists())
+        self.assertRedirects(self.client.post("/profile/delete/", {"password": "geheim123", "sure": "on"}), "/")
+        self.assertEqual(list(User.objects.values_list("username", flat=True)), ["tom"])
+        self.assertEqual(Note.objects.get().title, "Bleibt")
+        self.tom.is_staff = True
+        self.tom.save()
+        self.client.force_login(self.tom)
+        self.client.post("/profile/delete/", {"password": "geheim123", "sure": "on"})
+        self.assertTrue(User.objects.filter(username="tom").exists())
+
+
 class NoJDSAddressTests(JDSTestCase):
     def register(self, **data):
         return register(self.client, **{"mail_kind": "other", "email": "Lena@Gmail.example", **data})
@@ -396,7 +511,7 @@ class NoJDSAddressTests(JDSTestCase):
 class FakeIMAP:
     """The answers of a real server for the commands used in accounts.py."""
     password, validity = "app-pass", b"7"
-    mails = {}
+    mails, fetches = {}, 0
 
     def __init__(self, host, **kwargs):
         self.host = host
@@ -416,7 +531,14 @@ class FakeIMAP:
             first = 1 if args[1] == "ALL" else int(args[1].split()[1].split(":")[0])
             found = [uid for uid in self.mails if uid >= first] or list(self.mails)[-1:]
             return "OK", [" ".join(map(str, found)).encode()]
-        return "OK", [(b"1 (UID %s FLAGS (\\Seen) BODY[]<0> {9}" % args[0].encode(), self.mails[int(args[0])]), b")"]
+        FakeIMAP.fetches += 1
+        answer = []
+        for number, uid in enumerate(map(int, args[0].split(","))):
+            if number % 2:  # flags behind the mail are allowed as well
+                answer += [(b"1 (UID %d BODY[]<0> {9}" % uid, self.mails[uid]), b" FLAGS (\\Seen))"]
+            else:
+                answer += [(b"1 (UID %d FLAGS (\\Seen) BODY[]<0> {9}" % uid, self.mails[uid]), b")"]
+        return "OK", answer
 
     def logout(self):
         pass
@@ -446,6 +568,12 @@ class MailAccountTests(JDSTestCase):
 
     def test_connect_and_fetch(self):
         self.assertContains(self.connect(password="falsch"), "App-Passwort")
+        refused = self.connect(address="mia@gmail.com", password="falsch")
+        self.assertContains(refused, "Dein normales Google-Passwort geht hier nicht")
+        self.assertContains(refused, "App-Passwort bei Google erstellen")
+        with patch.object(FakeIMAP, "password", "abcdefghijklmnop"):  # pasted with Google's no-break spaces
+            self.assertRedirects(self.connect(address="mia@gmail.com", password="abcd\u00a0efgh ijkl mnop "), "/mail/")
+        MailAccount.objects.all().delete()
         self.assertFalse(MailAccount.objects.exists())
         self.assertRedirects(self.connect(), "/mail/")
         self.assertNotIn("app-pass", MailAccount.objects.get().secret)
@@ -468,6 +596,24 @@ class MailAccountTests(JDSTestCase):
         self.client.force_login(self.mia)
         self.client.post(f"/mail/accounts/{account.pk}/disconnect/")
         self.assertFalse(Email.objects.exists() or MailAccount.objects.exists())
+
+    def test_a_full_mailbox_arrives_completely(self):
+        FakeIMAP.mails = {uid: raw_mail(f"Nr {uid}") for uid in range(1, 41)}
+        self.connect()
+        FakeIMAP.fetches = 0
+        with self.assertNumQueries(25):
+            self.assertEqual(self.sync(), {"new": 25, "more": True})  # the newest 25
+        self.assertEqual(FakeIMAP.fetches, 3)
+        self.assertEqual(self.client.post("/mail/sync/").json(), {"new": 0, "more": False})
+        self.assertFalse(Email.objects.filter(is_read=False).exists())
+        self.assertTrue(Email.objects.filter(subject="Nr 40", created_at__day=25).exists())
+        FakeIMAP.mails.update({uid: raw_mail(f"Nr {uid}") for uid in range(41, 53)})
+        with patch("mail_app.accounts.TIME_LIMIT", -1):
+            self.assertEqual(self.sync()["new"], 0)
+        with patch("mail_app.accounts.time.monotonic", side_effect=[0, 1, 99, 99]):  # too slow after the first ten
+            self.assertEqual(self.sync(), {"new": 10, "more": True})
+        self.assertEqual(self.client.post("/mail/sync/").json(), {"new": 2, "more": False})
+        self.assertEqual(Email.objects.count(), 37)
 
     def test_only_known_servers(self):
         for data in ({"kind": "10.0.0.1"}, {"address": "x@firma.example"}):
@@ -718,9 +864,9 @@ class SearchTests(JDSTestCase):
 
     def test_domain_must_be_public(self):
         for domain in ("127.0.0.1", "localhost", "a.de:80", "x@y.de", "https://"):
-            self.client.post("/search/verify/", {"domain": domain})
+            self.client.post("/console/", {"domain": domain})
         self.assertFalse(DomainVerification.objects.exists())
-        self.client.post("/search/verify/", {"domain": "https://Beispiel.de/seite"})
+        self.client.post("/console/", {"domain": "https://Beispiel.de/seite"})
         self.assertEqual(DomainVerification.objects.get().domain, "beispiel.de")
 
 

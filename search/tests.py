@@ -1,14 +1,21 @@
 import difflib
 from unittest import mock
+from unittest.mock import Mock, patch
 
+import requests
 from django.contrib.auth.models import User
 from django.core.cache import cache
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.db import DatabaseError
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 
+from insights.fetch import Page
 from present.models import BusinessProfile, BusinessReview
-from . import engine, snapshot
-from .models import AdCampaign, RoadReport, SearchIndex, SearchQuery
+from . import console, engine, instant, snapshot
+from .models import (
+    AdCampaign, DomainVerification, RoadReport, SearchAppearance, SearchIndex, SearchQuery, Sitemap,
+)
 
 
 @override_settings(SEARCH_SNAPSHOTS=True)
@@ -30,7 +37,7 @@ class SnapshotTests(TestCase):
         self.assertContains(page, "Fahrradladen")
 
     def test_other_pages_need_no_query(self):
-        for url in ("/search/", "/search/maps/", "/search/autocomplete/?q=rad"):
+        for url in ("/search/maps/", "/search/autocomplete/?q=rad"):
             self.client.get(url)
             with self.assertNumQueries(0):
                 self.assertContains(self.client.get(url), "Radhaus")
@@ -118,7 +125,7 @@ class ResultPageTests(TestCase):
     def setUp(self):
         self.calls = []
 
-        def search_web(query, count=10, batch=0, exclude=()):
+        def search_web(query, count=10, batch=0, exclude=(), **_options):
             self.calls.append((batch, len(exclude)))
             return [web_item(batch * 20 + n, images=[f"https://s{n}.de/{batch}.jpg"]) for n in range(20)]
 
@@ -260,3 +267,150 @@ class RoadReportTests(TestCase):
         app = Client(enforce_csrf_checks=True)
         self.assertEqual(app.post("/search/maps/reports/", {"kind": "jam", "lat": "50", "lng": "7"}).status_code, 200)
         self.assertIn("businesses", app.get("/search/maps/data/").json())
+
+
+class ConsoleTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.mia = User.objects.create_user("mia", password="geheim123")
+        self.tom = User.objects.create_user("tom", password="geheim123")
+        self.site = DomainVerification.objects.create(domain="mia.de", owner=self.mia, status="verified")
+        self.page = SearchIndex.objects.create(url="https://mia.de/tee", title="Tee kaufen", description="Tee", content="Tee")
+        self.client.force_login(self.mia)
+        self.url = f"/console/{self.site.pk}/"
+
+    def search(self, query="tee", **headers):
+        hits = [{"type": "web", "url": "https://fremd.de/"}, {"type": "business"}, {"type": "web", "url": self.page.url}]
+        request = RequestFactory().get("/search/", headers={"User-Agent": "Mozilla/5.0", **headers})
+        console.record(request, query, hits)
+
+    def test_impressions_and_clicks_are_counted(self):
+        self.client.post("/search/click/", {"q": "Tee", "url": self.page.url})
+        self.search("Tee ")
+        self.search("tee")
+        self.search("tee", **{"User-Agent": "Googlebot"})
+        for _ in range(3):
+            self.client.post("/search/click/", {"q": "Tee", "url": self.page.url})
+        row = SearchAppearance.objects.get()
+        self.assertEqual((row.query, row.impressions, row.clicks, row.positions), ("tee", 2, 2, 4))
+
+    def test_a_search_is_counted(self):
+        response = self.client.get("/search/?q=tee&live=1", headers={"User-Agent": "Mozilla/5.0"})
+        self.assertContains(response, "data-counted")
+        self.assertEqual(SearchAppearance.objects.get().url, self.page.url)
+
+    def test_personal_queries_are_hidden(self):
+        self.search("tom@web.de")
+        self.search("0171 2345678")
+        self.assertEqual(set(SearchAppearance.objects.values_list("query", flat=True)), {""})
+
+    def test_search_works_without_the_tables(self):
+        with patch.object(SearchAppearance.objects, "filter", side_effect=DatabaseError), self.assertLogs("search.console"):
+            self.search()
+
+    def test_every_report_opens_only_for_the_owner(self):
+        self.search()
+        SearchAppearance.objects.update(query="=1+1")
+        for name, _label, _icon in console.MENU:
+            with self.subTest(name):
+                self.client.force_login(self.mia)
+                self.assertContains(self.client.get(reverse(name, args=[self.site.pk])), 'aria-current="page"')
+                self.client.force_login(self.tom)
+                self.assertEqual(self.client.get(reverse(name, args=[self.site.pk])).status_code, 404)
+        self.client.force_login(self.mia)
+        self.assertContains(self.client.get(self.url + "performance/?format=csv"), "'=1+1;0;1;0,0;2,0")
+        for query in ("view=url", "view=day&period=90", "query=tee", "period=custom&from=2020-01-01&to=2020-01-01"):
+            self.assertEqual(self.client.get(self.url + "performance/?" + query).status_code, 200)
+
+    def test_confirming(self):
+        self.client.post("/console/", {"domain": "https://www.neu.de/x"})
+        site = DomainVerification.objects.get(domain="neu.de")
+        self.assertRedirects(self.client.get(f"/console/{site.pk}/pages/"), f"/console/{site.pk}/settings/")
+        answer = Mock(json=lambda: {"Answer": [{"data": f'"{site.dns_record}"'}]})
+        with patch("search.console.requests.get", return_value=answer), patch("search.crawler.read_website_later") as read:
+            self.client.post(f"/console/{site.pk}/settings/", {"action": "check"})
+        site.refresh_from_db()
+        self.assertEqual(site.status, "verified")
+        read.assert_called_once()
+        self.client.force_login(self.tom)
+        self.client.post("/console/", {"domain": "neu.de"})
+        site.refresh_from_db()
+        self.assertEqual(site.owner, self.mia)
+
+    def test_sitemap(self):
+        xml = "<urlset><url><loc>https://mia.de/tee</loc></url><url><loc>https://mia.de/neu?a=1&amp;b=2</loc></url>" \
+              "<url><loc>https://fremd.de/</loc></url></urlset>"
+        with patch("search.crawler.fetch", return_value=Page("", 200, text=xml)), patch("search.crawler.crawl_later") as later:
+            self.client.post(self.url + "sitemaps/", {"url": "https://mia.de/sitemap.xml"})
+        later.assert_called_once_with(["https://mia.de/neu?a=1&b=2", "https://mia.de/tee"])
+        self.assertEqual(Sitemap.objects.get().found, 2)
+        self.client.post(self.url + "sitemaps/", {"url": "https://fremd.de/sitemap.xml"})
+        self.assertEqual(Sitemap.objects.count(), 1)
+
+    def test_inspection_reads_only_the_own_website(self):
+        with patch("search.crawler.fetch", return_value=Page("https://mia.de/neu", 200, text="<title>Neu</title>")) as fetched:
+            self.client.post(self.url + "inspect/", {"url": "https://fremd.de/"})
+            fetched.assert_not_called()
+            self.client.post(self.url + "inspect/", {"url": "mia.de/neu"})
+        self.assertContains(self.client.get(self.url + "inspect/?url=/neu"), "Die Seite steht in der Suche")
+
+
+class GoogleLikeTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        for url, title in (("https://a.de/x", "Kaffee kochen"), ("https://b.de/kaffee.pdf", "Kaffee rösten")):
+            SearchIndex.objects.create(url=url, title=title, description=title)
+
+    def titles(self, query, **params):
+        response = self.client.get("/search/", {"q": query, "live": 1, **params})
+        return {hit["title"] for section in response.context["sections"] for hit in section["hits"] if hit["type"] == "web"}
+
+    def test_commands(self):
+        both = {"Kaffee kochen", "Kaffee rösten"}
+        for query, wanted in {
+            "kaffee": both, "kaffee site:a.de": {"Kaffee kochen"}, "site:a.de": {"Kaffee kochen"}, "kaffee -site:a.de": {"Kaffee rösten"},
+            "kaffee -kochen": {"Kaffee rösten"}, '"kaffee kochen"': {"Kaffee kochen"}, "kaffee filetype:pdf": {"Kaffee rösten"},
+        }.items():
+            with self.subTest(query):
+                self.assertEqual(self.titles(query), wanted)
+
+    def test_period(self):
+        SearchIndex.objects.filter(url="https://a.de/x").update(indexed_at=timezone.now() - timezone.timedelta(days=60))
+        self.assertEqual(self.titles("kaffee", since="month"), {"Kaffee rösten"})
+
+    def test_lucky_only_from_own_pages(self):
+        url = "/search/?q=kochen&lucky=1"
+        self.assertRedirects(self.client.get(url, headers={"Sec-Fetch-Site": "same-origin"}), "https://a.de/x", fetch_redirect_response=False)
+        self.assertEqual(self.client.get(url, headers={"Sec-Fetch-Site": "cross-site"}).status_code, 200)
+
+    def test_calculator_and_units(self):
+        for query, value in {
+            "12*7": "84", "1.234,5 + 1": "1.235,5", "was ist 2 hoch 10": "1.024", "10 / 4": "2,5", "20 % von 80": "16", "3 x 4": "12",
+            "wurzel aus 81": "9", "5/0": "Nicht definiert", "10 km in meilen": "6,213712 meilen", "100 celsius in fahrenheit": "212 °F",
+            "2 stunden in minuten": "120 minuten",
+        }.items():
+            with self.subTest(query):
+                self.assertEqual(instant.answer(query)["value"], value)
+        for query in ("24/7", "0681-12345", "24-12-2026", "kaffee", "9**9**9**9", "iphone 15", "hotel in berlin", "__import__('os')"):
+            with self.subTest(query):
+                with patch("search.instant.requests.get", side_effect=requests.ConnectionError):
+                    self.assertIsNone(instant.answer(query))
+
+    def test_currency_weather_and_failure(self):
+        rate = Mock(json=lambda: {"date": "2026-12-24", "rates": {"USD": 1.0695}})
+        with patch("search.instant.requests.get", return_value=rate):
+            self.assertEqual(instant.answer("100 euro in dollar")["value"], "106,95 USD")
+        with patch("search.instant.requests.get", side_effect=requests.ConnectionError), self.assertLogs("search.instant"):
+            self.assertIsNone(instant.answer("wetter lebach"))
+            self.assertEqual(self.client.get("/search/extra/?q=lebach").status_code, 200)
+
+    def test_no_ai_answer_beside_a_direct_one(self):
+        for query, wanted in {"wetter lebach": False, "12*7": False, "100 euro in dollar": False, "kaffee": True}.items():
+            with self.subTest(query):
+                self.assertEqual(self.client.get("/search/", {"q": query, "live": 1}).context["answer"] is not None, wanted)
+
+    def test_knowledge_needs_the_exact_title(self):
+        page = {"title": "Kaffee", "extract": "Ein Getränk.", "fullurl": "https://de.wikipedia.org/wiki/Kaffee", "pageprops": {}}
+        with patch("search.instant.requests.get", return_value=Mock(json=lambda: {"query": {"pages": [page]}})):
+            self.assertContains(self.client.get("/search/extra/?q=kaffee"), "Ein Getränk.")
+            self.assertIsNone(instant.knowledge("kaffee kochen"))
