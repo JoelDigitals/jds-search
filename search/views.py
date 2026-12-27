@@ -653,7 +653,7 @@ def search_home(request):
 
     images = []
     ads = []
-    more_images_url = ai_context = ""
+    more_images_url = ai_context = live_url = ""
     if query:
         # The overview: best hits of every type on page 1, further web hits on the next pages.
         overview = active_type == "all" and sort == "relevance"
@@ -663,10 +663,17 @@ def search_home(request):
             page = max(page, 1)
             needed = page if active_type == "images" else (page - 1) * PAGE_SIZE // LIVE_COUNT + 1
             batches = min(needed, MAX_BATCHES)
-        hits = engine.collect_hits(
-            query, user_lat, user_lng, batches=batches,
-            special=active_type if active_type in engine.SPECIAL_SITES else "",
-        )
+        special = active_type if active_type in engine.SPECIAL_SITES else ""
+        # The provider of the live results takes seconds. The page therefore starts with the own hits
+        # and fetches itself again with live=1, unless the live results are known already.
+        # Businesses are never among the live results, so these views do without them.
+        asked = max(page, 1)
+        own_only = active_type in ("business", "place") or open_only or min_rating or radius_km
+        if not own_only and request.GET.get("live") != "1" and engine.query_words(query) and not engine.live_search.is_ready(
+            query, batches=1 if special else batches, only=engine.SPECIAL_SITES.get(special, ()),
+        ):
+            live_url = make_url(page=page, live="1")
+        hits = engine.collect_hits(query, user_lat, user_lng, live=not (own_only or live_url), batches=batches, special=special)
 
         category_counter = Counter(hit["category"] for hit in hits if hit.get("category"))
 
@@ -738,6 +745,12 @@ def search_home(request):
             page_results.sort(key=lambda hit: not hit["video"]["thumb"])  # those with a picture first
         if more_live and pages_total:
             pages_total += LIVE_COUNT // PAGE_SIZE
+        if live_url:
+            # Which page holds what is only known with the live results.
+            pages_total = 0
+            more_images_url = ""
+            if endless and asked > 1:
+                page, sections, page_results = asked, [], []
 
         if pages_total > 1:
             window_start = max(1, page - 2)
@@ -773,15 +786,16 @@ def search_home(request):
         if hits and active_type != "images":
             running = snapshot.get("ads", 60, lambda: list(AdCampaign.objects.filter(is_active=True)))
             ads = ad_tools.pick(running, query, MAX_ADS)
-            if ads:
+            if ads and not live_url:
                 AdCampaign.objects.filter(pk__in=[ad.pk for ad in ads]).update(impressions=F("impressions") + 1)
 
-        SearchQuery.objects.create(
-            user=request.user if request.user.is_authenticated else None,
-            query=query,
-            ip_address=client_ip(request),
-            results_count=total,
-        )
+        if not live_url:
+            SearchQuery.objects.create(
+                user=request.user if request.user.is_authenticated else None,
+                query=query,
+                ip_address=client_ip(request),
+                results_count=total,
+            )
 
         business_candidates = sorted(
             [h for h in hits if h["type"] == "business"],
@@ -792,12 +806,14 @@ def search_home(request):
         if business_hit and business_hit["score"] < 25:
             business_hit = None
         knowledge = business_hit
-        if active_type == "all" and page == 1:
+        if live_url:
+            answer = {"text": ""} if active_type == "all" and page == 1 else None
+        elif active_type == "all" and page == 1:
             answer = engine.build_ai_answer(query, hits, business_hit, business_candidates) or {"text": ""}
             ai_context = prompts.pack_search(query, sorted(hits, key=lambda h: h["score"], reverse=True)[:8])
         related_searches = engine.build_related_searches(query, category_counter)
 
-        correction = engine.find_correction(query)
+        correction = "" if live_url else engine.find_correction(query)
 
         for hit in sorted(
             [h for h in hits if h["type"] == "business" and h.get("has_location")],
@@ -879,6 +895,7 @@ def search_home(request):
 
     return render(request, "search/search.html", {
         "query": query,
+        "live_url": live_url,
         "google_cse_id": settings.GOOGLE_CSE_ID,
         "results": results,
         "sections": sections,

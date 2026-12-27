@@ -13,6 +13,7 @@ from .utils import client_ip
 
 LIFETIME = timedelta(minutes=5)
 RESETS_PER_HOUR = 3
+LOGINS_PER_HOUR = 5  # without a password; strangers must not flood the phone
 SESSION_KEY = "app_request"
 
 
@@ -55,13 +56,13 @@ def link_status(code):
     return body.get("status"), body.get("email", "")
 
 
-def start(request, link, kind):
+def start(request, link, kind, without_password=False):
     """Sends a request to the app and remembers it in this browser session."""
     now = timezone.now()
     link.requests.filter(created_at__lt=now - timedelta(days=1)).delete()
-    if kind == AppRequest.RESET:
+    if kind == AppRequest.RESET or without_password:
         recent = link.requests.filter(kind=kind, created_at__gt=now - timedelta(hours=1)).count()
-        if recent >= RESETS_PER_HOUR and not current(request, kind):
+        if recent >= (LOGINS_PER_HOUR if without_password else RESETS_PER_HOUR) and not current(request, kind):
             raise AppError("Zu viele Versuche. Bitte warte eine Stunde.")
     name = link.user.username
     context = f"Anmeldung als {name}" if kind == AppRequest.LOGIN else f"NEUES PASSWORT für {name} festlegen"

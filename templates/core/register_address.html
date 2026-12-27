@@ -1,0 +1,10 @@
+{% extends "core/auth_base.html" %}{% block title %}E-Mail-Adresse wählen – JDS{% endblock %}{% block head %}Wie willst du dich anmelden?{% endblock %}{% block sub %}<p>Hol dir eine Adresse von JDS oder nimm eine, die du schon hast</p>{% endblock %}{% block body %}
+<form method="POST"><fieldset class="mail-kind">{% csrf_token %}<legend class="sr-only">E-Mail-Adresse</legend>
+    {% for name in suggestions %}<label><input type="radio" name="mail_kind" value="jds:{{ name }}"{% if local == name or not local and kind == 'jds' and forloop.first %} checked{% endif %}>{{ name }}@jds-search.de</label>{% endfor %}
+    <label><input type="radio" name="mail_kind" value="jds"{% if kind == 'jds' and local and local not in suggestions or not suggestions and kind == 'jds' %} checked{% endif %}>Eigene JDS-Adresse erstellen</label>
+    <div class="mail-local"><input type="text" name="email_local" class="ios-input" value="{{ local }}" placeholder="dein.name" aria-label="Name der JDS-Adresse" maxlength="63" autocapitalize="none" spellcheck="false"><span>@jds-search.de</span></div>
+    <label><input type="radio" name="mail_kind" value="other"{% if kind == 'other' %} checked{% endif %}>Vorhandene E-Mail-Adresse verwenden</label>
+    <input type="email" name="email" class="ios-input" value="{{ email }}" placeholder="name@gmail.com" aria-label="Vorhandene E-Mail-Adresse" autocomplete="email">
+    </fieldset>
+    <div class="auth-actions"><a href="{% url 'register' %}">Zurück</a><button class="ios-btn ios-btn-blue">Weiter</button></div>
+</form>{% endblock %}

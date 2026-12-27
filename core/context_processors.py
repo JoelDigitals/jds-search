@@ -1,4 +1,6 @@
 from django.conf import settings
+from django.templatetags.static import static
+from django.urls import reverse
 
 
 def jds_domain(request):
@@ -57,8 +59,11 @@ WEB_APPS = {
 
 def web_app(request):
     key, name = next((app for prefix, app in WEB_APPS.items() if request.path.startswith(prefix)), ("", "JDS"))
+    manifest = static(f"apps/{key}.json" if key else "manifest.json")
+    if key and getattr(request, "jds_sub_only", False):
+        manifest = reverse("app_manifest", args=[key])
     icon = f"apps/{key}-192.png" if key else "icon-192.png"
-    return {"web_app": {"name": name, "manifest": f"apps/{key}.json" if key else "manifest.json", "icon": icon}}
+    return {"web_app": {"name": name, "manifest": manifest, "icon": icon}}
 
 
 def seo(request):

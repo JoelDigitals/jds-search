@@ -124,7 +124,14 @@ INSTALLED_APPS = [
     "api",
 ]
 
+# Sign-in pages move to this subdomain (e.g. auth.jds-search.de). Needs the shared cookies, so DJANGO_DEBUG=False.
+AUTH_HOST = "" if DEBUG else os.environ.get("AUTH_HOST", "").strip().lower()
+
+# The Cloudflare worker (cloudflare/seite/_worker.js) proves with this key that it names the real host and visitor.
+JDS_PROXY_KEY = os.environ.get("JDS_PROXY_KEY", "").strip()
+
 MIDDLEWARE = [
+    "core.middleware.CloudflareMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -206,6 +213,12 @@ EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
 EMAIL_TIMEOUT = 15
 EMAIL_BACKEND = f"django.core.mail.backends.{'smtp' if EMAIL_HOST_USER else 'console'}.EmailBackend"
+# Mailboxes of other providers (mail_app/accounts.py). The key encrypts the stored access data; never change it later.
+MAIL_ACCOUNT_KEY = os.environ.get("MAIL_ACCOUNT_KEY", "").strip()
+GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
+# Render blocks SMTP on the free plan. Set MAIL_SMTP=True there after switching to a paid plan.
+MAIL_SMTP = os.environ.get("MAIL_SMTP", str(not os.environ.get("RENDER"))).lower() in ("true", "1", "yes")
 MAIL_DAILY_LIMIT = int(os.environ.get("MAIL_DAILY_LIMIT", 50))  # external mails per user
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "noreply@jds-search.de")
 
@@ -224,6 +237,8 @@ STORAGES = {
 # Render sets both variables. Without them (development) browsers always ask for the current file.
 STATIC_VERSION = os.environ.get("RENDER_GIT_COMMIT", "")[:8]
 if os.environ.get("RENDER"):
+    # Render sets this header itself, so visitors cannot forge it.
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     WHITENOISE_AUTOREFRESH = False
     WHITENOISE_USE_FINDERS = True
     WHITENOISE_MAX_AGE = 86400 if STATIC_VERSION else 60
@@ -259,6 +274,6 @@ CSRF_TRUSTED_ORIGINS = [
 if sys.argv[1:2] == ["test"]:
     GROQ_API_KEY = OPENROUTER_API_KEY = TAVILY_API_KEY = BRAVE_SEARCH_API_KEY = EXA_API_KEY = ""
     JOEL_DIGITALS_CLIENT_ID = JOEL_DIGITALS_CLIENT_SECRET = ""
-    RESEND_API_KEY = EMAIL_HOST_USER = ""
+    RESEND_API_KEY = EMAIL_HOST_USER = MAIL_ACCOUNT_KEY = GOOGLE_CLIENT_ID = GOOGLE_CLIENT_SECRET = ""
     INSIGHTS_SITE_KEY = GOOGLE_CSE_ID = GOOGLE_SITE_VERIFICATION = ""
     PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]

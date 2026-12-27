@@ -1,109 +1,42 @@
-import re
+import json
 
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
-from django.http import HttpResponse
+from django.conf import settings
+from django.http import Http404, HttpResponse, JsonResponse
+from django.templatetags.static import static
 from django.shortcuts import render, redirect
-from django.contrib.auth import login, logout, authenticate, update_session_auth_hash
+from django.contrib.auth import logout, update_session_auth_hash
 from django.contrib.auth.models import User
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.db.models import Q
-from mail_app.delivery import user_for
-from mail_app.models import UserEmail
 from core import joel_digitals, oauth
-from core.app_views import NEXT_KEY
-from core.models import AppLink, AppRequest
+from core.models import AppLink
+from core.utils import MIN_PASSWORD
 from core.news_data import NEWS_ARTICLES
 from core.seo import FAQ, website_schema
-from core.utils import safe_next
 
 
 def landing(request):
     return render(request, "core/landing.html", {"schema": website_schema(request), "faq": FAQ})
 
 
-def login_view(request):
-    if request.method == "POST":
-        login_id = request.POST.get("username", "").strip()
-        password = request.POST.get("password", "")
-        next_url = request.POST.get("next") or request.GET.get("next", "")
+def app_manifest(request, key):
+    """The file of static/apps for a subdomain, where the app has no path of its own."""
+    from core.context_processors import WEB_APPS
+    from core.middleware import short_path
 
-        user = authenticate(request, username=login_id, password=password)
-        if user is None:
-            # Also accept other capitalisation, the contact address and the JDS address.
-            owner = user_for(login_id)
-            names = User.objects.filter(Q(username__iexact=login_id) | Q(email__iexact=login_id))
-            names = [u.username for u in names[:3]] + ([owner.username] if owner else [])
-            for name in dict.fromkeys(names):
-                user = user or authenticate(request, username=name, password=password)
-
-        error = "Ungültige Anmeldedaten."
-        if user is not None:
-            link = AppLink.objects.filter(user=user, confirm_login=True).first()
-            if not link:
-                login(request, user)
-                return redirect(safe_next(request, next_url, "search_home"))
-            try:
-                joel_digitals.start(request, link, AppRequest.LOGIN)
-                request.session[NEXT_KEY] = next_url
-                return redirect("login_confirm")
-            except joel_digitals.AppError as exc:
-                error = str(exc)
-        return render(request, "core/login.html", {
-            "error": error, "login_id": login_id, "next": next_url, "can_reset": joel_digitals.configured(),
-        })
-
-    return render(request, "core/login.html", {
-        "next": request.GET.get("next", ""), "can_reset": joel_digitals.configured(),
-    })
-
-
-def register_view(request):
-    next_url = request.POST.get("next") or request.GET.get("next", "")
-    if request.method == "POST":
-        username = request.POST.get("username", "").strip()
-        email_local = request.POST.get("email_local", "").strip().lower()
-        password1 = request.POST.get("password1", "")
-        password2 = request.POST.get("password2", "")
-
-        errors = []
-        if not username or len(username) < 3:
-            errors.append("Benutzername muss mindestens 3 Zeichen lang sein.")
-        elif not re.fullmatch(r"[\w.-]+", username):
-            errors.append("Der Benutzername darf nur Buchstaben, Zahlen, Punkt, Binde- und Unterstrich enthalten.")
-        if User.objects.filter(username__iexact=username).exists():
-            errors.append("Benutzername bereits vergeben.")
-        if not email_local:
-            email_local = username.lower()
-        if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,62}", email_local):
-            errors.append("Die E-Mail-Adresse darf nur Buchstaben, Zahlen, Punkt, Binde- und Unterstrich enthalten.")
-        else:
-            address = f"{email_local}@jds-search.de"
-            taken = UserEmail.objects.filter(address__iexact=address).exists()
-            owner = User.objects.filter(username__iexact=email_local).exclude(username=username).exists()
-            if taken or owner:
-                errors.append("Diese E-Mail-Adresse ist bereits vergeben.")
-        if password1 != password2:
-            errors.append("Die Passwörter stimmen nicht überein.")
-        if len(password1) < 5:
-            errors.append("Passwort muss mindestens 5 Zeichen lang sein.")
-
-        if errors:
-            return render(request, "core/register.html", {
-                "errors": errors, "username": username, "email_local": email_local, "next": next_url,
-            })
-
-        user = User.objects.create_user(username=username, password=password1)
-        user.email = f"{email_local}@jds-search.de"
-        user.save()
-
-        UserEmail.objects.get_or_create(user=user, defaults={"address": f"{email_local}@jds-search.de"})
-
-        login(request, user)
-        return redirect(safe_next(request, next_url, "search_home"))
-
-    return render(request, "core/register.html", {"username": "", "email_local": "", "next": next_url})
+    prefix = next((prefix for prefix, app in WEB_APPS.items() if app[0] == key), None)
+    if prefix is None:
+        raise Http404
+    data = json.loads((settings.BASE_DIR / "static" / "apps" / f"{key}.json").read_text(encoding="utf-8"))
+    if request.jds_sub_only:
+        data.update(start_url="/", scope="/")
+        for item in data.get("shortcuts", []):
+            item["url"] = short_path(item["url"], prefix)
+    for icon in data["icons"]:
+        icon["src"] = static(f"apps/{icon['src']}")
+    return JsonResponse(data, content_type="application/manifest+json")
 
 
 def logout_view(request):
@@ -158,10 +91,13 @@ def profile_view(request):
             email = request.POST.get("email", "").strip()
             password = request.POST.get("password", "")
             user = request.user
+            if email and User.objects.filter(email__iexact=email).exclude(pk=user.pk).exists():
+                messages.error(request, "Diese E-Mail-Adresse gehört schon zu einem anderen Konto.")
+                return redirect("profile")
             if email:
                 user.email = email
-            if password and len(password) < 5:
-                messages.error(request, "Das neue Passwort braucht mindestens 5 Zeichen.")
+            if password and len(password) < MIN_PASSWORD:
+                messages.error(request, f"Das neue Passwort braucht mindestens {MIN_PASSWORD} Zeichen.")
                 return redirect("profile")
             if password:
                 user.set_password(password)

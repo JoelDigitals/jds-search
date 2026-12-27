@@ -193,7 +193,7 @@
     next();
   }
   document.addEventListener('DOMContentLoaded', function () {
-    document.querySelectorAll('input[type=password]').forEach(passwordToggle);
+    document.querySelectorAll('input[type=password]:not([data-plain])').forEach(passwordToggle);
     document.querySelectorAll('form[data-app-wait]').forEach(waitForApp);
     if (!store.get('jds-ck')) document.getElementById('cbar').style.display = 'flex';
     setTimeout(function () { document.querySelectorAll('.toast.success').forEach(function (t) { t.remove(); }); }, 6000);

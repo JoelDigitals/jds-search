@@ -1,8 +1,11 @@
+import base64
+import imaplib
 import json
 import re
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import requests
 from django.contrib.auth.models import User
@@ -11,7 +14,8 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from api.models import APIKey
-from mail_app.models import Email, UserEmail
+from mail_app import accounts
+from mail_app.models import Email, MailAccount, UserEmail
 from marketplace.models import CartItem, Product
 from notes.models import Note
 from planner.models import Calendar, Event
@@ -25,7 +29,7 @@ PUBLIC = [
     "/api/v1/search/stats/", "/api/v1/marketplace/products/",
 ]
 PRIVATE = [
-    "/profile/", "/mail/", "/mail/compose/", "/mail/folder/starred/", "/planner/create/", "/marketplace/create/",
+    "/profile/", "/mail/", "/mail/accounts/", "/mail/compose/", "/mail/folder/starred/", "/planner/create/", "/marketplace/create/",
     "/marketplace/cart/", "/present/my/", "/notes/", "/search/history/", "/search/verify/", "/search/ads/",
     "/search/ads/create/", "/search/wallet/topup/",
 ]
@@ -61,12 +65,53 @@ class PageTests(JDSTestCase):
 
     @override_settings(ALLOWED_HOSTS=["*"])
     def test_subdomains(self):
-        response = self.client.get("/", headers={"host": "mail.lvh.me"})
-        self.assertRedirects(response, "/mail/", fetch_redirect_response=False)
-        self.assertEqual(self.client.get("/mail/", headers={"host": "mail.lvh.me"}).status_code, 200)
-        self.assertEqual(self.client.get("/jdai/", headers={"host": "jdai.lvh.me"}).status_code, 200)
-        response = self.client.get("/notes/?q=a", headers={"host": "mail.lvh.me"})
-        self.assertRedirects(response, "http://lvh.me/notes/?q=a", fetch_redirect_response=False)
+        def get(host, path, **headers):
+            return self.client.get(path, headers={"host": f"{host}.lvh.me", **headers})
+
+        page = get("mail", "/")
+        self.assertContains(page, "Posteingang")
+        self.assertContains(page, 'href="/compose/"')
+        self.assertNotContains(page, 'href="/mail/')
+        self.assertContains(page, 'href="/notes/"')  # other services keep their path
+        for host, title in (("search", "JDS"), ("maps", "Maps"), ("planner", "Kalender"), ("notes", "Notizen"),
+                            ("jdai", "JDAI"), ("ads", "Ads Manager"), ("api", "API"), ("news", "News"),
+                            ("marketplace", "Markt"), ("present", "JDS"), ("insights", "Insights"), ("translate", "JDS")):
+            with self.subTest(host):
+                self.assertContains(get(host, "/"), title)
+        for host, path, target in (
+            ("mail", "/mail/", "/"), ("mail", "/mail/compose/?to=a@b.de", "/compose/?to=a@b.de"),
+            ("mail", "/compose", "/compose/"), ("mail", "/notes/?q=a", "http://lvh.me/notes/?q=a"),
+            ("mail", "/gibt/es/nicht/", "http://lvh.me/gibt/es/nicht/"), ("mail", "/mail//evil.example/", "/evil.example/"),
+            ("present", "/search/", "http://lvh.me/search/"), ("insights", "/notes/", "http://lvh.me/notes/"),
+            ("maps", "/search/maps/", "/"), ("search", "/search/maps/", "/maps/"),
+        ):
+            with self.subTest(host + path):
+                response = get(host, path)
+                self.assertIn(response.status_code, (301, 302))
+                self.assertEqual(response["Location"], target)
+        # Scripts and forms may use both addresses.
+        self.assertEqual(get("maps", "/search/maps/data/", **{"sec-fetch-mode": "cors"}).status_code, 200)
+        for path in ("/compose/", "/mail/compose/"):
+            response = self.client.post(path, {"action": "draft", "to": "", "body": "x"}, headers={"host": "mail.lvh.me"})
+            self.assertEqual(response["Location"], "/folder/draft/")
+        self.assertContains(get("mail", "/app/mail.json"), '"scope": "/"')
+        self.assertContains(get("mail", "/app/mail.json"), '"url": "/compose/"')
+        self.assertContains(self.client.get("/mail/"), 'href="/mail/compose/"')
+        self.client.logout()
+        self.assertIn("/login/?next=/mail/compose/", get("mail", "/compose/")["Location"])
+
+
+    @override_settings(JDS_PROXY_KEY="k1")
+    def test_cloudflare_worker(self):
+        def get(key):
+            return self.client.get("/", headers={
+                "host": "jds-search.onrender.com", "x-jds-key": key, "x-jds-host": "mail.jds-search.de"})
+
+        self.assertContains(get("k1"), "Posteingang")
+        for key in ("", "falsch", "ü"):
+            self.assertNotContains(get(key), "Posteingang")
+        with override_settings(JDS_PROXY_KEY=""):
+            self.assertNotContains(get(""), "Posteingang")
 
 
 class MapTests(JDSTestCase):
@@ -76,20 +121,103 @@ class MapTests(JDSTestCase):
         self.assertEqual(response["Referrer-Policy"], "strict-origin-when-cross-origin")
 
 
+def register(client, next="", first_name="Lena", last_name="", password1="geheim123", password2="geheim123", **address):
+    """All steps up to the first one that shows an error."""
+    client.logout()
+    response = client.post("/register/", {"first_name": first_name, "last_name": last_name, "next": next})
+    if response.status_code == 302:
+        response = client.post("/register/address/", {"mail_kind": "jds", "email_local": "lena.k", **address})
+    if response.status_code == 302:
+        response = client.post("/register/password/", {"password1": password1, "password2": password2})
+    return response
+
+
 class AccountTests(JDSTestCase):
-    def register(self, **data):
-        self.client.logout()
-        return self.client.post("/register/", {
-            "username": "lena", "email_local": "lena.k", "password1": "geheim123", "password2": "geheim123", **data,
-        })
+    def register(self, next="", **data):
+        return register(self.client, next, **data)
 
     def test_register(self):
-        self.assertRedirects(self.register(), "/search/")
+        response = self.register(next="/notes/", first_name="Lena", last_name="Köhler")
+        self.assertRedirects(response, "/notes/", fetch_redirect_response=False)
+        lena = User.objects.get(username="lena.k")
+        self.assertEqual((lena.first_name, lena.last_name), ("Lena", "Köhler"))
         self.assertEqual(UserEmail.objects.get().address, "lena.k@jds-search.de")
+        self.assertEqual(self.client.session["_auth_user_id"], str(lena.pk))
+
+    def test_register_suggests_free_addresses(self):
+        User.objects.create_user("lena.koehler")
+        self.client.logout()
+        page = self.client.post("/register/", {"first_name": "Lena", "last_name": "Köhler"}, follow=True)
+        self.assertNotIn("lena.koehler", page.context["suggestions"])
+        name = page.context["suggestions"][0]
+        self.client.post("/register/address/", {"mail_kind": f"jds:{name}"})
+        self.client.post("/register/password/", {"password1": "geheim123", "password2": "geheim123"})
+        self.assertTrue(User.objects.filter(username=name).exists())
 
     def test_register_cannot_take_over_an_address(self):
         self.assertContains(self.register(email_local="tom"), "bereits vergeben")
-        self.assertFalse(User.objects.filter(username="lena").exists())
+        self.assertEqual(self.client.get("/register/password/").status_code, 302)
+        self.register(password2="anders123")
+        User.objects.create_user("lena.k")  # taken between two steps
+        self.assertContains(self.client.post("/register/password/", {
+            "password1": "geheim123", "password2": "geheim123"}), "bereits vergeben")
+        self.assertEqual(User.objects.filter(username="lena.k").count(), 1)
+
+    def test_register_password(self):
+        self.assertContains(self.register(password1="kurz", password2="kurz"), "mindestens 8 Zeichen")
+        self.assertContains(self.register(password2="anders123"), "stimmen nicht überein")
+        self.assertFalse(User.objects.filter(username="lena.k").exists())
+
+    def test_login_in_steps(self):
+        self.client.logout()
+        self.assertEqual(self.client.get("/login/password/").status_code, 302)
+        self.assertContains(self.client.post("/login/", {"username": "niemand"}), "gibt es nicht")
+        page = self.client.post("/login/", {"username": "Mia", "next": "/notes/"}, follow=True)
+        self.assertContains(page, "Willkommen")
+        self.assertContains(self.client.post("/login/password/", {"password": "falsch"}), "Falsches Passwort")
+        response = self.client.post("/login/password/", {"password": "geheim123"})
+        self.assertRedirects(response, "/notes/", fetch_redirect_response=False)
+        self.assertEqual(self.client.session["_auth_user_id"], str(self.mia.pk))
+
+    def test_guessing_passwords_is_stopped(self):
+        self.client.logout()
+        self.client.post("/login/", {"username": "mia"})
+        for _ in range(10):
+            self.client.post("/login/password/", {"password": "falsch"})
+        self.assertContains(self.client.post("/login/password/", {"password": "geheim123"}), "Zu viele falsche")
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    @override_settings(AUTH_HOST="auth.jds-search.de", DEBUG=False)
+    def test_auth_subdomain(self):
+        def get(host, path):
+            return self.client.get(path, headers={"host": host})
+
+        self.client.logout()
+        for host, path, target in (
+            ("mail.jds-search.de", "/login/?next=/mail/compose/", "https://mail.jds-search.de/compose/"),
+            ("mail.jds-search.de", "/register/", "https://mail.jds-search.de/"),
+            ("jds-search.de", "/login/?next=/notes/", "https://jds-search.de/notes/"),
+        ):
+            with self.subTest(host + path):
+                there = get(host, path)["Location"]
+                self.assertTrue(there.startswith(f"https://auth.jds-search.de{path.split('?')[0]}?"), there)
+                self.assertEqual(parse_qs(urlsplit(there).query)["next"], [target])
+        page = get("auth.jds-search.de", "/login/?next=https://mail.jds-search.de/")
+        self.assertContains(page, "Weiter zu JDS Mail")
+        self.assertEqual(get("auth.jds-search.de", "/notes/")["Location"], "http://jds-search.de/notes/")
+        self.assertEqual(get("auth.jds-search.de", "/")["Location"], "/profile/")
+        self.assertEqual(get("jds-search.onrender.com", "/login/").status_code, 200)
+        for target, expected in (
+            ("https://mail.jds-search.de/compose/", "https://mail.jds-search.de/compose/"),
+            ("https://evil.example/", "/search/"), ("https://jds-search.de.evil.example/", "/search/"),
+            ("https://unbekannt.jds-search.de/", "/search/"), ("http://mail.jds-search.de/", "/search/"),
+            ("https://mail.jds-search.de@evil.example/", "/search/"), ("https://mail.jds-search.de:8443/", "/search/"),
+            ("https://evil.example\\.jds-search.de/", "/search/"),
+        ):
+            with self.subTest(target):
+                response = self.client.post("/login/", {"username": "mia", "password": "geheim123", "next": target},
+                                            headers={"host": "auth.jds-search.de"})
+                self.assertEqual(response["Location"], expected)
 
     def test_login_names(self):
         self.mia.email = "mia@web.example"
@@ -184,6 +312,193 @@ class MailTests(JDSTestCase):
     def test_without_a_mail_service_nothing_is_called_sent(self):
         self.client.post("/mail/compose/", {"to": "x@gmx.de", "subject": "Hi", "body": "Text"})
         self.assertEqual(Email.objects.get().folder, "draft")
+
+
+class NoJDSAddressTests(JDSTestCase):
+    def register(self, **data):
+        return register(self.client, **{"mail_kind": "other", "email": "Lena@Gmail.example", **data})
+
+    def test_register_with_another_address(self):
+        self.assertRedirects(self.register(), "/search/")
+        lena = User.objects.get(username="lena")
+        self.assertEqual((lena.email, lena.email_address.address), ("lena@gmail.example", None))
+        for url in ("/mail/", "/mail/compose/"):
+            self.assertContains(self.client.get(url), "noch keine JDS-Mail-Adresse")
+        self.client.force_login(self.mia)
+        self.client.post("/mail/compose/", {"to": "lena@jds-search.de", "subject": "Hi", "body": "x"})
+        self.assertEqual(Email.objects.get().folder, "draft")
+
+    def test_bad_addresses(self):
+        self.mia.email = "mia@web.example"
+        self.mia.save()
+        for address in ("", "kaputt", "tom@jds-search.de", "MIA@web.example"):
+            with self.subTest(address):
+                self.assertEqual(self.register(email=address).status_code, 200)
+                self.assertFalse(User.objects.filter(username="lena").exists())
+
+    def test_address_can_be_added_later(self):
+        self.register()
+        self.client.post("/mail/address/", {"email_local": "tom"})
+        self.assertIsNone(UserEmail.objects.get().address)
+        self.client.post("/mail/address/", {"email_local": "lena"})
+        self.assertEqual(UserEmail.objects.get().address, "lena@jds-search.de")
+        self.client.post("/mail/address/", {"email_local": "zweite"})
+        self.assertEqual(UserEmail.objects.get().address, "lena@jds-search.de")
+        self.assertContains(self.client.get("/mail/"), "Posteingang")
+
+
+class FakeIMAP:
+    """The answers of a real server for the commands used in accounts.py."""
+    password, validity = "app-pass", b"7"
+    mails = {}
+
+    def __init__(self, host, **kwargs):
+        self.host = host
+
+    def login(self, user, password):
+        if password != self.password:
+            raise imaplib.IMAP4.error("AUTHENTICATIONFAILED")
+
+    def select(self, name, readonly):
+        assert readonly
+
+    def response(self, name):
+        return name, [self.validity]
+
+    def uid(self, command, *args):
+        if command == "search":
+            first = 1 if args[1] == "ALL" else int(args[1].split()[1].split(":")[0])
+            found = [uid for uid in self.mails if uid >= first] or list(self.mails)[-1:]
+            return "OK", [" ".join(map(str, found)).encode()]
+        return "OK", [(b"1 (UID %s FLAGS (\\Seen) BODY[]<0> {9}" % args[0].encode(), self.mails[int(args[0])]), b")"]
+
+    def logout(self):
+        pass
+
+
+def raw_mail(subject):
+    return (f"From: Oma <oma@web.example>\r\nTo: mia@gmx.de\r\nSubject: {subject}\r\n"
+            "Date: Fri, 25 Dec 2026 10:00:00 +0100\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"
+            "<p>Frohes <b>Fest</b></p>").encode()
+
+
+@override_settings(MAIL_ACCOUNT_KEY="k", MAIL_SMTP=True, GOOGLE_CLIENT_ID="id", GOOGLE_CLIENT_SECRET="s")
+class MailAccountTests(JDSTestCase):
+    def setUp(self):
+        super().setUp()
+        FakeIMAP.mails, FakeIMAP.validity = {1: raw_mail("Eins"), 2: raw_mail("=?utf-8?q?Gr=C3=BC=C3=9Fe?=")}, b"7"
+        patcher = patch("mail_app.accounts.imaplib.IMAP4_SSL", FakeIMAP)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def connect(self, **data):
+        return self.client.post("/mail/accounts/", {"address": "mia@gmx.de", "password": "app-pass", **data})
+
+    def sync(self):
+        MailAccount.objects.update(last_sync=None)
+        return self.client.post("/mail/sync/").json()
+
+    def test_connect_and_fetch(self):
+        self.assertContains(self.connect(password="falsch"), "App-Passwort")
+        self.assertFalse(MailAccount.objects.exists())
+        self.assertRedirects(self.connect(), "/mail/")
+        self.assertNotIn("app-pass", MailAccount.objects.get().secret)
+        self.assertEqual(self.sync(), {"new": 2, "more": False})
+        mail = Email.objects.get(subject="Grüße")
+        self.assertEqual((mail.sender, mail.recipient, mail.is_read), ("oma@web.example", "mia@gmx.de", True))
+        self.assertEqual((mail.created_at.day, mail.body), (25, "Frohes\nFest"))
+        mail.delete()
+        self.assertEqual(self.sync()["new"], 0)
+        FakeIMAP.mails[3] = raw_mail("Drei")
+        self.assertEqual(self.sync()["new"], 1)
+        FakeIMAP.validity = b"8"
+        self.assertEqual(self.sync()["new"], 0)
+        self.assertEqual(self.client.post("/mail/sync/").json(), {"new": 0, "more": False})
+        account = MailAccount.objects.get()
+        self.assertEqual(account.cursor, "8:3")
+        self.assertContains(self.client.get(f"/mail/?account={account.pk}"), "Drei")
+        self.client.force_login(self.tom)
+        self.assertEqual(self.client.post(f"/mail/accounts/{account.pk}/disconnect/").status_code, 404)
+        self.client.force_login(self.mia)
+        self.client.post(f"/mail/accounts/{account.pk}/disconnect/")
+        self.assertFalse(Email.objects.exists() or MailAccount.objects.exists())
+
+    def test_only_known_servers(self):
+        for data in ({"kind": "10.0.0.1"}, {"address": "x@firma.example"}):
+            self.assertContains(self.connect(**data), "wähle einen Anbieter")
+
+    def test_errors_are_shown(self):
+        self.connect()
+        with patch.object(FakeIMAP, "password", "neu"):
+            self.sync()
+        self.assertContains(self.client.get("/mail/accounts/"), "Anmeldung abgelehnt")
+
+    def test_send_by_smtp(self):
+        self.connect()
+        account = MailAccount.objects.get()
+        data = {"from": account.pk, "to": "x@web.example", "subject": "Hi", "body": "Text"}
+        with patch("mail_app.accounts.smtplib.SMTP") as smtp:
+            self.client.post("/mail/compose/", data)
+            message = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
+            self.assertEqual((message["From"], message["To"]), ("mia@gmx.de", "x@web.example"))
+            self.client.force_login(self.tom)  # a foreign mailbox is ignored
+            self.client.post("/mail/compose/", data)
+            self.assertEqual(smtp.call_count, 1)
+        self.assertEqual(Email.objects.get(user=self.mia).folder, "sent")
+        self.assertEqual(Email.objects.get(user=self.tom).sender, "tom@jds-search.de")
+
+    @override_settings(MAIL_SMTP=False)
+    def test_receive_only_without_a_jds_address(self):
+        UserEmail.objects.create(user=self.mia, address=None)
+        self.connect()
+        response = self.client.post("/mail/compose/", {"to": "x@web.example", "subject": "Hi", "body": "Text"})
+        self.assertContains(response, "nur empfangen")
+        self.assertFalse(Email.objects.exists())
+
+    @override_settings(MAIL_ACCOUNT_KEY="")
+    def test_off_without_a_key(self):
+        self.assertContains(self.connect(), "noch nicht verbinden")
+        self.assertEqual(self.client.post("/mail/google/").status_code, 404)
+
+    def test_google(self):
+        url = self.client.post("/mail/google/").url
+        state = parse_qs(urlsplit(url).query)["state"][0]
+        scope = " ".join(accounts.GOOGLE_SCOPES)
+        text = base64.urlsafe_b64encode("Grüße".encode()).decode().rstrip("=")
+        sent = []
+
+        def token(url, data=None, **kwargs):
+            return Mock(status_code=200, json=lambda: {"access_token": "a", "refresh_token": "geheim", "scope": scope})
+
+        def gmail(method, url, **kwargs):
+            if url.endswith("/profile"):
+                answer = {"emailAddress": "Mia@gmail.com"}
+            elif url.endswith("/send"):
+                sent.append(base64.urlsafe_b64decode(kwargs["json"]["raw"]).decode())
+                answer = {}
+            elif url.endswith("/messages"):
+                answer = {"messages": [{"id": "m1"}]}
+            else:
+                answer = {"internalDate": "1798200000000", "labelIds": ["UNREAD"], "payload": {
+                    "mimeType": "multipart/mixed", "headers": [{"name": "From", "value": "Oma <oma@web.example>"},
+                                                               {"name": "Subject", "value": "Hallo"}],
+                    "parts": [{"mimeType": "text/plain", "body": {"data": text}}]}}
+            return Mock(status_code=200, json=lambda: answer)
+
+        with patch("mail_app.accounts.requests.post", token), patch("mail_app.accounts.requests.request", gmail):
+            self.client.get("/mail/google/callback/?code=c&state=falsch")
+            self.assertFalse(MailAccount.objects.exists())
+            state = parse_qs(urlsplit(self.client.post("/mail/google/").url).query)["state"][0]
+            self.client.get(f"/mail/google/callback/?code=c&state={state}")
+            account = MailAccount.objects.get()
+            self.assertEqual((account.address, account.kind), ("mia@gmail.com", "google"))
+            self.assertEqual((self.sync()["new"], self.sync()["new"]), (1, 0))
+            mail = Email.objects.get()
+            self.assertEqual((mail.body, mail.sender, mail.is_read), ("Grüße", "oma@web.example", False))
+            with override_settings(MAIL_SMTP=False):
+                self.client.post("/mail/compose/", {"from": account.pk, "to": "x@web.example", "subject": "A", "body": "B"})
+        self.assertIn("From: mia@gmail.com", sent[0])
+        self.assertEqual(Email.objects.filter(folder="sent", account=account).count(), 1)
 
 
 class PlannerTests(JDSTestCase):
@@ -373,9 +688,11 @@ class WebSearchTests(JDSTestCase):
             "search.web_search.requests.get", side_effect=requests.ConnectionError
         ), patch("search.web_search.requests.post", return_value=answer) as post:
             for _ in range(2):
-                response = self.client.get("/search/?q=xyzzy")
+                response = self.client.get("/search/?q=xyzzy&live=1")
                 self.assertContains(response, "https://web.example/a")
                 self.assertNotContains(response, "javascript:alert")
+            # Known results are shown at once.
+            self.assertContains(self.client.get("/search/?q=xyzzy"), "https://web.example/a")
         self.assertEqual(post.call_count, 1)
 
 

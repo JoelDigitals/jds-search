@@ -6,6 +6,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from oauth2_provider.models import AccessToken, Application
 
+from core.tests import register
 from mail_app.models import UserEmail
 
 BACK = "https://shop.example/login/jds"
@@ -121,14 +122,9 @@ class OAuthTests(TestCase):
             self.client.post("/login/", {"username": "mia", "password": "geheim123", "next": page.context["next"]}),
             url, fetch_redirect_response=False)
         self.client.logout()
-        data = {"username": "neu", "email_local": "neu", "password1": "geheim123", "password2": "geheim123"}
-        self.assertRedirects(
-            self.client.post("/register/", {**data, "next": url}), url, fetch_redirect_response=False)
-        self.client.logout()
-        self.assertRedirects(
-            self.client.post("/register/", {**data, "username": "neu2", "email_local": "neu2",
-                                            "next": "https://boese.example/"}),
-            "/search/", fetch_redirect_response=False)
+        self.assertRedirects(register(self.client, url), url, fetch_redirect_response=False)
+        self.assertRedirects(register(self.client, "https://boese.example/", email_local="neu2"),
+                             "/search/", fetch_redirect_response=False)
 
     def test_managing_apps(self):
         self.client.force_login(self.owner)

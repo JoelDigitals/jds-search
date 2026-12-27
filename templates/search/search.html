@@ -95,11 +95,11 @@
     {% if correction %}<div class="serp-suggest">Meinten Sie <a href="?q={{ correction|urlencode }}">{{ correction }}</a>?</div>{% endif %}
 
     {% if active_type == "images" %}
-    {% if images %}
+    {% if images or live_url %}
     <div class="pics">{% for image in images %}{% include "search/_image.html" %}{% endfor %}</div>
     {% if more_images_url %}<div class="pics-more"><a href="{{ more_images_url }}" class="ios-btn ios-btn-blue">Mehr Bilder</a></div>{% endif %}
     {% else %}<div class="serp-empty"><h2>Keine Bilder zu „{{ query }}“</h2><p>Probiere einen allgemeineren Begriff.</p></div>{% endif %}
-    {% elif sections or results %}
+    {% elif sections or results or live_url %}
     {% for section in sections %}
     <section class="hits hits-{{ section.type }}" aria-label="{{ section.label }}">
         <div class="hits-head"><h2>{{ section.label }}</h2>{% if section.more_url and section.type != "web" %}<a href="{{ section.more_url }}">Alle {{ section.count }} anzeigen</a>{% endif %}</div>
@@ -114,7 +114,7 @@
     </div></section>
     {% endif %}
 
-    {% if related_searches %}
+    {% if related_searches and not live_url %}
     <div class="serp-related">
         <h3>Ähnliche Suchanfragen</h3>
         <div class="related-list">{% for term in related_searches %}<a href="?q={{ term|urlencode }}" ><svg class="ic"><use href="#i-search"/></svg>{{ term }}</a>{% endfor %}</div>
@@ -129,7 +129,7 @@
     </nav>
     {% endif %}
 
-    {% include "search/_google.html" %}
+    {% if not live_url %}{% include "search/_google.html" %}{% endif %}
 
     {% else %}
     <div class="serp-empty">
@@ -143,6 +143,11 @@
     </div>
     {% include "search/_google.html" %}
     {% endif %}
+    {% if live_url %}
+    <div class="serp-live" id="serpLive" data-url="{{ live_url }}" role="status"><span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span><p>Webseiten werden geladen …</p></div>
+    <noscript><meta http-equiv="refresh" content="0;url={{ live_url }}"></noscript>
+    {% endif %}
+    {% if answer and not live_url %}{{ query|json_script:"serpQuery" }}{{ ai_context|json_script:"serpContext" }}{% endif %}
     {% endif %}
     {% if not query %}
     <div class="serp-discover">
@@ -270,8 +275,11 @@
 <dialog class="pic-view" id="picView"><button type="button" aria-label="Schließen"><svg class="ic"><use href="#i-x"/></svg></button><img alt="" referrerpolicy="no-referrer"><div><b></b><small></small><a class="ios-btn ios-btn-blue ios-btn-sm" rel="noopener">Seite öffnen</a></div></dialog>{% endif %}
 {% endblock %}
 {% block extra_js %}
-{% if answer %}{{ query|json_script:"serpQuery" }}{{ ai_context|json_script:"serpContext" }}<script>
-document.addEventListener('DOMContentLoaded', function () {
+{% if query %}{% if live_url %}{% include "search/_google.html" with script_only=1 %}{% endif %}<script>
+function serpAnswer() {
+    var waiting = document.querySelector('#serpLive .ai-dots');
+    if (waiting && document.getElementById('serpAiText')) document.getElementById('serpAiText').appendChild(waiting.cloneNode(true));
+    if (!document.getElementById('serpQuery')) return;
     function read(id) { return JSON.parse(document.getElementById(id).textContent); }
     var box = document.getElementById('serpAi'), out = document.getElementById('serpAiText'), before = out.innerHTML;
     var list = document.getElementById('serpAiSources'), text = '', sources = [], failed = false;
@@ -295,22 +303,58 @@ document.addEventListener('DOMContentLoaded', function () {
             }).join('');
         }
     });
-});
+}
+document.addEventListener('DOMContentLoaded', serpAnswer);
 </script>{% endif %}
 {% if query %}<script>
 (function () {
-    var tools = document.querySelector('.serp-tools'), filters = document.getElementById('serpFilters');
-    if (tools) tools.onclick = function () { filters.hidden = !filters.hidden; tools.setAttribute('aria-expanded', !filters.hidden); };
+    function showTools(open) {
+        document.getElementById('serpFilters').hidden = !open;
+        document.querySelector('.serp-tools').setAttribute('aria-expanded', open);
+    }
+    document.addEventListener('click', function (e) {
+        if (e.target.closest('.serp-tools')) showTools(document.getElementById('serpFilters').hidden);
+    });
     // Pictures come from other sites: remove what does not load or is only a tiny symbol.
     function check(img) {
         var tile = img.closest('.pic'), bad = !img.naturalWidth || (tile && Math.min(img.naturalWidth, img.naturalHeight) < 80);
         if (bad) (tile || img.closest('.hit-thumb') || img).remove();
     }
-    document.querySelectorAll('.pic img, .hit-thumb img, .hit-icon img').forEach(function (img) {
-        if (img.complete && img.src && (img.naturalWidth || img.loading !== 'lazy')) check(img);
-        img.addEventListener('load', function () { check(img); });
-        img.addEventListener('error', function () { check(img); });
-    });
+    function checkAll() {
+        document.querySelectorAll('.pic img, .hit-thumb img, .hit-icon img').forEach(function (img) {
+            if (img.complete && img.src && (img.naturalWidth || img.loading !== 'lazy')) check(img);
+            img.addEventListener('load', function () { check(img); });
+            img.addEventListener('error', function () { check(img); });
+        });
+    }
+    checkAll();
+    // The own hits are on the page already. The same page with the hits from the web replaces the list; map and profile stay.
+    function loadLive() {
+        var box = document.getElementById('serpLive');
+        if (!box) return;
+        fetch(box.dataset.url, { signal: AbortSignal.timeout ? AbortSignal.timeout(40000) : undefined }).then(function (r) {
+            if (!r.ok) throw new Error(r.status);
+            return r.text();
+        }).then(function (html) {
+            var page = new DOMParser().parseFromString(html, 'text/html'), filters = document.getElementById('serpFilters');
+            var open = filters && !filters.hidden;
+            if (!page.querySelector('.serp-main')) throw new Error('page');
+            ['.serp-top', '.serp-main'].forEach(function (part) {
+                document.querySelector(part).replaceWith(document.adoptNode(page.querySelector(part)));
+            });
+            if (open) showTools(true);
+            checkAll();
+            serpAnswer();
+        }).catch(function () {
+            var ai = document.getElementById('serpAi');
+            if (ai) ai.remove();
+            box.innerHTML = '<p>Die Webseiten konnten nicht geladen werden.</p>';
+            var again = document.createElement('a');
+            again.href = box.dataset.url; again.className = 'ios-btn ios-btn-sm'; again.textContent = 'Erneut versuchen';
+            box.appendChild(again);
+        });
+    }
+    document.addEventListener('DOMContentLoaded', loadLive);
     var view = document.getElementById('picView');
     if (!view.showModal) return;
     document.addEventListener('click', function (e) {

@@ -1,0 +1,5 @@
+{% extends "core/auth_base.html" %}{% block title %}Konto schützen – JDS{% endblock %}{% block head %}Schütze dein Konto{% endblock %}{% block sub %}<p>Mit der Joel-Digitals-App bestätigst du Anmeldungen auf dem Handy und setzt ein vergessenes Passwort selbst zurück.</p>{% endblock %}{% block body %}
+<form method="POST">{% csrf_token %}
+    <label class="auth-check"><input type="checkbox" name="confirm_login" checked>Jede Anmeldung in der App bestätigen</label>
+    <div class="auth-actions"><button class="ios-btn" name="action" value="skip">Überspringen</button><button class="ios-btn ios-btn-blue" name="action" value="link">App verknüpfen</button></div>
+</form>{% endblock %}

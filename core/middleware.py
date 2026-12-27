@@ -1,10 +1,15 @@
+import re
+
 from django.conf import settings
+from django.http import HttpResponseRedirect
 from django.shortcuts import redirect
+from django.urls import Resolver404, resolve
+from django.utils.crypto import constant_time_compare
 
 
 SUBDOMAIN_CONFIG = {
     "main": {"name": "JDS Search", "template": "core/landing.html", "url_name": "landing"},
-    "search": {"name": "JDS Search", "template": "core/landing.html", "url_name": "landing"},
+    "search": {"name": "JDS Search", "template": "search/search.html", "url_name": "search_home", "prefix": "/search/"},
     "mail": {"name": "JDS Mail", "template": "mail_app/mail_subdomain.html", "url_name": "mail_home", "prefix": "/mail/"},
     "planner": {"name": "JDS Planer", "template": "planner/planner.html", "url_name": "planner_home", "prefix": "/planner/"},
     "marketplace": {"name": "JDS Marketplace", "template": "marketplace/marketplace.html", "url_name": "marketplace_home", "prefix": "/marketplace/"},
@@ -16,16 +21,17 @@ SUBDOMAIN_CONFIG = {
     "notes": {"name": "JDS Notizen", "template": "notes/notes.html", "url_name": "notes_home", "prefix": "/notes/"},
     "maps": {"name": "JDS Maps", "template": "search/maps.html", "url_name": "maps_view", "prefix": "/search/maps/"},
     "ads": {"name": "JDS Ads", "template": "search/ads.html", "url_name": "ads_home", "prefix": "/search/ads/"},
+    "auth": {"name": "JDS Konto", "template": "core/login.html", "url_name": "login"},
     "api": {"name": "JDS API", "template": "api/docs.html", "url_name": "api_docs", "prefix": "/api/"},
 }
 
 # Always reachable regardless of subdomain restriction (auth flow, admin, static).
 SHARED_PATHS = (
-    "/login/", "/password/", "/register/", "/logout/", "/admin/", "/favicon.ico", "/static/",
+    "/login/", "/app/", "/password/", "/register/", "/logout/", "/admin/", "/favicon.ico", "/static/",
     "/oauth/", "/.well-known/", "/news/ping/", "/jdai/assist/", "/jdai/status/", "/insights/collect/",
 )
 
-BASE_DOMAINS = ("lvh.me", "jds-search.de")
+BASE_DOMAINS = ("lvh.me", "jds-search.de", "localhost")  # mail.localhost:8000 works without any setup
 
 
 def get_subdomain(host):
@@ -41,31 +47,115 @@ def get_subdomain(host):
     return parts[0] if len(parts) > 1 else "main"
 
 
-class SubdomainRoutingMiddleware:
+# These paths belong to the whole site, even where a service could read them as a name (/present/<name>/).
+RESERVED = {config["prefix"].split("/")[1] for config in SUBDOMAIN_CONFIG.values() if "prefix" in config} | {
+    "", "admin", "app", "developer", "favicon.ico", "home", "login", "logout", "oauth", "password", "profile", "register",
+    "static", ".well-known", "robots.txt", "sitemap.xml", "llms.txt",
+}
+# Shown on settings.AUTH_HOST, whatever page asked for them.
+AUTH_PATHS = ("/login/", "/register/", "/password/", "/oauth/authorize/")
+LINKS = re.compile(r'((?:href|action|data-post|data-next)=")(/[^"]*)')
+
+
+def _exists(path):
+    for candidate in (path, path + "/"):  # CommonMiddleware adds a missing slash
+        try:
+            resolve(candidate)
+            return True
+        except Resolver404:
+            pass
+    return False
+
+
+def short_path(path, prefix):
+    """/mail/compose/ -> /compose/ on mail.jds-search.de. Other addresses stay as they are."""
+    if not path.startswith(prefix) or path.startswith(SHARED_PATHS):
+        return path
+    rest = path[len(prefix):]
+    name = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    return path if name and name in RESERVED else "/" + rest
+
+
+def auth_address(request, prefix):
+    """The sign-in page on the auth subdomain, leading back to the page the visitor came from."""
+    query = request.GET.copy()
+    if not request.path.startswith("/oauth/"):
+        target = query.get("next") or ("/" if prefix else "")
+        if target.startswith("/") and not target.startswith("//"):
+            query["next"] = f"https://{request.get_host()}{short_path(target, prefix) if prefix else target}"
+    return f"https://{settings.AUTH_HOST}{request.path}" + (f"?{query.urlencode()}" if query else "")
+
+
+class CloudflareMiddleware:
+    """The worker calls the address of Render; the page the visitor opened is in its headers."""
+
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
-        host = request.get_host().split(":")[0]
+        key = request.headers.get("X-JDS-Key", "")
+        if settings.JDS_PROXY_KEY and constant_time_compare(key, settings.JDS_PROXY_KEY):
+            request.META["HTTP_HOST"] = request.headers.get("X-JDS-Host", "")
+            request.META["HTTP_X_FORWARDED_FOR"] = request.headers.get("X-JDS-IP", "")
+        return self.get_response(request)
+
+
+class SubdomainRoutingMiddleware:
+    """Shows a service on its subdomain without its path: mail.jds-search.de/compose/ is /mail/compose/.
+
+    Inside, everything keeps working with the long path. Only the browser sees the short one.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        host = request.get_host().split(":")[0].lower()
         subdomain = get_subdomain(host)
+        config = SUBDOMAIN_CONFIG.get(subdomain, SUBDOMAIN_CONFIG["main"])
+        prefix = config.get("prefix", "") if host.endswith(tuple("." + domain for domain in BASE_DOMAINS)) else ""
 
         request.jds_subdomain = subdomain
-        request.jds_subdomain_config = SUBDOMAIN_CONFIG.get(subdomain, SUBDOMAIN_CONFIG["main"])
+        request.jds_subdomain_config = config
+        request.jds_sub_only = bool(prefix)
+        request.jds_sub_name = config["name"] if prefix else "JDS"
 
-        if subdomain not in ("main", "www") and subdomain in SUBDOMAIN_CONFIG:
-            config = SUBDOMAIN_CONFIG[subdomain]
-            request.jds_sub_only = True
-            request.jds_sub_name = config["name"]
+        ours = host == settings.BASE_DOMAIN or host.endswith("." + settings.BASE_DOMAIN)
+        if settings.AUTH_HOST and ours and host != settings.AUTH_HOST and request.method == "GET" \
+                and request.path.startswith(AUTH_PATHS):
+            return redirect(auth_address(request, prefix))
+        if subdomain == "auth" and host.endswith(tuple("." + domain for domain in BASE_DOMAINS)):
+            if request.path == "/":
+                return redirect("/profile/")
+            if not request.path.startswith((*SHARED_PATHS, "/profile/")):
+                return redirect(f"{request.scheme}://{request.get_host()[len('auth.'):]}{request.get_full_path()}")
+        if not prefix or request.path.startswith(SHARED_PATHS):
+            return self.shorten(self.get_response(request), prefix)
 
-            prefix = config.get("prefix")
-            if prefix and not request.path.startswith(prefix) and not request.path.startswith(SHARED_PATHS):
-                # Links to other JDS services leave the subdomain instead of looping back to it.
-                if request.path != "/" and host.lower().endswith(tuple("." + d for d in BASE_DOMAINS)):
-                    main_host = request.get_host()[len(subdomain) + 1:]
-                    return redirect(f"{request.scheme}://{main_host}{request.get_full_path()}")
-                return redirect(prefix)
+        if request.path.startswith(prefix):
+            short = short_path(request.get_full_path(), prefix)
+            # Scripts may use the long path; a detour would only cost them time.
+            opened = request.headers.get("Sec-Fetch-Mode", "navigate") == "navigate"
+            if opened and request.method in ("GET", "HEAD") and short != request.get_full_path():
+                return HttpResponseRedirect("/" + short.lstrip("/"))
         else:
-            request.jds_sub_only = False
-            request.jds_sub_name = "JDS"
+            inside = prefix + request.path[1:]
+            if request.path != "/" and (request.path.split("/")[1] in RESERVED or not _exists(inside)):
+                # Links to other JDS services leave the subdomain.
+                main_host = request.get_host()[len(subdomain) + 1:]
+                return redirect(f"{request.scheme}://{main_host}{request.get_full_path()}")
+            request.path = request.path_info = inside
+        return self.shorten(self.get_response(request), prefix)
 
-        return self.get_response(request)
+    @staticmethod
+    def shorten(response, prefix):
+        if not prefix:
+            return response
+        if "Location" in response:
+            response["Location"] = short_path(response["Location"], prefix)
+        if not response.streaming and response.get("Content-Type", "").startswith("text/html"):
+            text = response.content.decode(response.charset)
+            response.content = LINKS.sub(lambda m: m[1] + short_path(m[2], prefix), text).encode(response.charset)
+            if "Content-Length" in response:
+                response["Content-Length"] = str(len(response.content))
+        return response

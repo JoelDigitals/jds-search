@@ -1,0 +1,5 @@
+{% extends "base.html" %}{% block topbar_nav %}{% endblock %}{% block content %}
+<main class="auth-wrap"><div class="auth-panel">
+    <div class="auth-intro"><div class="auth-logo"><span>J</span>DS</div><h1>{% block head %}{% endblock %}</h1>{% block sub %}{% endblock %}</div>
+    <div class="auth-main">{% if error %}<p class="auth-error" role="alert">{{ error }}</p>{% endif %}{% block body %}{% endblock %}</div>
+</div></main>{% endblock %}

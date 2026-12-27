@@ -191,6 +191,26 @@ def search_batches(query, count=20, batches=1):
     return results
 
 
+def _cache_key(query, count, batch, only):
+    return "jds:web-search:" + hashlib.sha256(
+        f"{settings.BRAVE_SEARCH_LANG}:{count}:{batch}:{','.join(only)}:{query.lower()}".encode()
+    ).hexdigest()
+
+
+def is_ready(query, count=20, batches=1, only=()):
+    """True when the live results of these calls are known already, so that nobody has to wait for a provider."""
+    query = (query or "").strip()
+    if not query or not is_configured():
+        return True
+    for batch in range(batches):
+        found = cache.get(_cache_key(query, count, batch, only))
+        if found is None:
+            return False
+        if not found:
+            break  # no further calls after an empty one
+    return True
+
+
 def search_web(query, count=10, batch=0, exclude=(), only=()):
     """Return live web results, or [] when no provider is configured or all calls fail.
 
@@ -200,9 +220,7 @@ def search_web(query, count=10, batch=0, exclude=(), only=()):
     if not query or not is_configured():
         return []
 
-    cache_key = "jds:web-search:" + hashlib.sha256(
-        f"{settings.BRAVE_SEARCH_LANG}:{count}:{batch}:{','.join(only)}:{query.lower()}".encode()
-    ).hexdigest()
+    cache_key = _cache_key(query, count, batch, only)
     cached = cache.get(cache_key)
     if cached is not None:
         return cached

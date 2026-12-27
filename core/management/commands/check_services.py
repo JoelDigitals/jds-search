@@ -58,6 +58,11 @@ class Command(BaseCommand):
         else:
             self.missing("Empfang", "MAIL_WEBHOOK_SECRET setzen und als Ziel bei Forward Email eintragen")
 
+        if settings.MAIL_ACCOUNT_KEY:
+            self.good("Andere Postfächer", "Gmail über Google" if settings.GOOGLE_CLIENT_ID else "IMAP, ohne Google-Freigabe")
+        else:
+            self.missing("Andere Postfächer", "MAIL_ACCOUNT_KEY auf einen langen Zufallswert setzen")
+
         self.stdout.write("Google")
         for name, value, hint in (
             ("Google-Ergebnisse", settings.GOOGLE_CSE_ID,

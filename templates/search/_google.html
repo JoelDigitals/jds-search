@@ -1,4 +1,4 @@
-{% if google_cse_id and query %}
+{% if google_cse_id and query %}{% if not script_only %}
 <section class="serp-google" id="serpGoogle" data-cx="{{ google_cse_id }}">
     <h3>Google-Ergebnisse</h3>
     <div class="serp-google-ask">
@@ -6,15 +6,17 @@
         <button type="button" class="ios-btn ios-btn-sm" data-google-load>Google-Ergebnisse laden</button>
     </div>
     <div class="gcse-searchresults-only" data-queryParameterName="q" data-linkTarget="_blank"></div>
-</section>
+</section>{% endif %}
 <script>
-document.querySelector('[data-google-load]').addEventListener('click', function () {
+document.addEventListener('click', function (e) {
+    var button = e.target.closest('[data-google-load]');
+    if (!button) return;
     var box = document.getElementById('serpGoogle'), ask = box.querySelector('.serp-google-ask');
     var script = document.createElement('script');
     script.src = 'https://cse.google.com/cse.js?cx=' + encodeURIComponent(box.dataset.cx);
     script.onload = function () { ask.remove(); };
     script.onerror = function () { ask.firstElementChild.textContent = 'Google ist gerade nicht erreichbar.'; };
-    this.disabled = true;
+    button.disabled = true;
     document.head.appendChild(script);
 });
 </script>

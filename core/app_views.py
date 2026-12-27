@@ -16,9 +16,10 @@ from mail_app.delivery import user_for
 from . import joel_digitals
 from .joel_digitals import AppError
 from .models import AppLink, AppRequest
-from .utils import safe_next
+from .utils import MIN_PASSWORD, safe_next
 
 LINK_KEY, NEXT_KEY, RESET_KEY = "app_link_code", "app_next", "app_reset"
+LINK_NEXT, LINK_CONFIRM = "app_link_next", "app_link_confirm"  # only while creating an account
 RESET_SECONDS = 600
 ENDED = {
     "denied": "Die Anfrage wurde in der App abgelehnt.",
@@ -79,11 +80,14 @@ def _confirm(request, kind):
 
 @never_cache
 def password_reset(request):
-    error, name = "", ""
+    error, name = "", (request.session.get("signin") or {}).get("login_id", "")
     if request.method == "POST":
         name = request.POST.get("username", "").strip()
         user = (User.objects.filter(username=name).first() or User.objects.filter(username__iexact=name).first()
                 or user_for(name))
+        if not user and "@" in name:
+            same = User.objects.filter(email__iexact=name)[:2]
+            user = same[0] if len(same) == 1 else None
         link = AppLink.objects.select_related("user").filter(user=user, user__is_active=True).first() if user else None
         if link:
             try:
@@ -108,8 +112,8 @@ def password_new(request):
     error = ""
     if request.method == "POST":
         password = request.POST.get("password1", "")
-        if len(password) < 5:
-            error = "Das neue Passwort braucht mindestens 5 Zeichen."
+        if len(password) < MIN_PASSWORD:
+            error = f"Das neue Passwort braucht mindestens {MIN_PASSWORD} Zeichen."
         elif password != request.POST.get("password2", ""):
             error = "Die Passwörter stimmen nicht überein."
         else:
@@ -119,7 +123,7 @@ def password_new(request):
             login(request, user)
             messages.success(request, "Dein neues Passwort ist gespeichert.")
             return redirect("search_home")
-    return render(request, "core/password_new.html", {"error": error, "name": user.username})
+    return render(request, "core/password_new.html", {"error": error, "name": user.username, "minimum": MIN_PASSWORD})
 
 
 @login_required
@@ -134,6 +138,8 @@ def app_settings(request):
     if action == "link" and not link:
         try:
             request.session[LINK_KEY] = joel_digitals.create_link_code()
+            request.session.pop(LINK_NEXT, None)
+            request.session.pop(LINK_CONFIRM, None)
             return redirect("app_link")
         except AppError as exc:
             messages.error(request, str(exc))
@@ -161,9 +167,10 @@ def app_link(request):
             state, email = joel_digitals.link_status(code)
             if state == "confirmed" and email:
                 del request.session[LINK_KEY]
-                AppLink.objects.update_or_create(user=request.user, defaults={"email": email})
+                confirm = request.session.pop(LINK_CONFIRM, False)
+                AppLink.objects.update_or_create(user=request.user, defaults={"email": email, "confirm_login": confirm})
                 messages.success(request, f"Die App ist jetzt mit {email} verknüpft.")
-                return redirect("profile")
+                return redirect(safe_next(request, request.session.pop(LINK_NEXT, ""), "profile"))
             if state == "expired":
                 del request.session[LINK_KEY]
                 messages.error(request, "Der Code ist abgelaufen. Bitte starte noch einmal.")

@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% block title %}Postfächer – JDS Mail{% endblock %}{% block content %}
+<div class="ios-section narrow mail-page">
+    <h1>Postfächer</h1>
+    <p><a href="{% url 'mail_home' %}">Zurück zu JDS Mail</a></p>
+    {% if address %}<div class="ios-card mail-acc"><div><strong>{{ address }}</strong><small>JDS Mail</small></div></div>{% endif %}
+    {% for a in accounts %}<div class="ios-card mail-acc"><div><strong>{{ a.address }}</strong><small>{{ a.name }}{% if a.last_sync %}, abgerufen am {{ a.last_sync|date:"j. F, H:i" }} Uhr{% endif %}{% if not a.sends %}, nur Empfang{% endif %}</small>{% if a.error %}<small class="bad">{{ a.error }}</small>{% endif %}</div>
+        <button class="ios-btn ios-btn-red ios-btn-sm" data-post="{% url 'mail_disconnect' a.pk %}" data-confirm="{{ a.address }} trennen? Die abgerufenen Nachrichten verschwinden aus JDS Mail, beim Anbieter bleiben sie.">Trennen</button></div>{% endfor %}
+    {% if not ready %}<div class="alert">Andere Postfächer lassen sich noch nicht verbinden. Der Betreiber muss das erst einrichten.</div>
+    {% else %}
+    {% if google %}<div class="ios-card"><h2>Gmail</h2><p>Du meldest dich bei Google an und erlaubst JDS Mail, Nachrichten zu lesen und zu senden. Dein Passwort erfährt JDS nicht.</p>
+        <button class="ios-btn ios-btn-blue" data-post="{% url 'mail_google' %}">Mit Google verbinden</button></div>{% endif %}
+    <form method="POST" class="ios-card" autocomplete="off">{% csrf_token %}
+        <h2>Anderes Postfach</h2>
+        {% if error %}<div class="alert bad">{{ error }}</div>{% endif %}
+        <div class="ios-input-group"><label for="ma">E-Mail-Adresse</label><input id="ma" type="email" name="address" class="ios-input" value="{{ form.address }}" placeholder="name@gmx.de" required></div>
+        <div class="ios-input-group"><label for="mk">Anbieter</label><select id="mk" name="kind" class="ios-input"><option value="">Automatisch erkennen</option>{% for key, name in providers %}<option value="{{ key }}"{% if form.kind == key %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
+        <div class="ios-input-group"><label for="mp">App-Passwort</label><input id="mp" type="password" name="password" class="ios-input" autocomplete="new-password" required></div>
+        <button class="ios-btn ios-btn-blue">Verbinden</button>
+        <p class="hint">Erstelle beim Anbieter ein App-Passwort und schalte dort IMAP ein. JDS speichert es verschlüsselt. Outlook und Hotmail gehen noch nicht.{% if not smtp %} Über diese Postfächer kannst du im Moment nur empfangen{% if google %}, senden geht mit Gmail über Google{% endif %}.{% endif %}</p>
+    </form>{% endif %}
+    {% if not address %}{% include "mail_app/_address_form.html" %}{% endif %}
+</div>{% endblock %}

@@ -1,6 +1,7 @@
 """Sending and receiving mail for JDS addresses."""
 import hashlib
 import logging
+import re
 
 import requests
 from bs4 import BeautifulSoup
@@ -10,6 +11,7 @@ from django.core.cache import cache
 from django.core.mail import send_mail
 from django.utils import timezone
 
+from . import accounts
 from .models import Email, UserEmail
 
 logger = logging.getLogger(__name__)
@@ -18,8 +20,19 @@ DOMAIN = "@jds-search.de"
 
 
 def address_for(user):
+    """The JDS address, or "" for an account without one."""
     entry = UserEmail.objects.filter(user=user).first()
-    return entry.address if entry else f"{user.username.lower()}{DOMAIN}"
+    return (entry.address or "") if entry else f"{user.username.lower()}{DOMAIN}"
+
+
+def address_problem(local, username):
+    """Why the user cannot get this JDS address ("" = free)."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,62}", local):
+        return "Die E-Mail-Adresse darf nur Buchstaben, Zahlen, Punkt, Binde- und Unterstrich enthalten."
+    if (UserEmail.objects.filter(address__iexact=local + DOMAIN).exists()
+            or User.objects.filter(username__iexact=local).exclude(username=username).exists()):
+        return "Diese E-Mail-Adresse ist bereits vergeben."
+    return ""
 
 
 def user_for(address):
@@ -111,15 +124,23 @@ def _send_outside(sender, recipient, subject, body):
         send_mail(subject, body, sender, [recipient])
 
 
-def send(user, recipient, subject, body):
-    """Returns (stored mail, problem). JDS addresses are delivered directly, others by SMTP."""
-    sender = address_for(user)
+def send(user, recipient, subject, body, account=None):
+    """Returns (stored mail, problem). JDS addresses are delivered directly, others by SMTP or the own account."""
+    sender = account.address if account else address_for(user)
     subject = " ".join((subject or "").split())[:500] or "Kein Betreff"
     problem = ""
 
     if recipient.lower().endswith(DOMAIN):
         if receive(sender, recipient, subject, body) is None:
             problem = f"Die Adresse {recipient} gibt es bei JDS nicht."
+    elif account:
+        if _limit_reached(user):
+            problem = f"Du hast heute schon {settings.MAIL_DAILY_LIMIT} Mails nach außen gesendet."
+        else:
+            try:
+                accounts.send(account, recipient, subject, body)
+            except accounts.AccountError as exc:
+                problem = str(exc)
     elif not can_send_outside():
         problem = "Der Versand an externe Adressen ist noch nicht eingerichtet."
     elif _limit_reached(user):
@@ -133,7 +154,7 @@ def send(user, recipient, subject, body):
             problem = "Der Versand über den Mailserver ist fehlgeschlagen."
 
     mail = Email.objects.create(
-        user=user, sender=sender, recipient=recipient, subject=subject, body=body,
+        user=user, account=account, sender=sender, recipient=recipient, subject=subject, body=body,
         folder="draft" if problem else "sent", is_read=True,
     )
     return mail, problem

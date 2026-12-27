@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block title %}Keine Mail-Adresse – JDS Mail{% endblock %}{% block content %}
+<div class="ios-section narrow mail-page mail-none">
+    <h1>Dein Konto hat noch keine JDS-Mail-Adresse</h1>
+    <p>Du hast dich mit {{ user.email|default:"einer anderen Adresse" }} registriert. Um JDS Mail zu nutzen, hol dir eine Adresse mit @jds-search.de oder verbinde ein vorhandenes Postfach.</p>
+    {% include "mail_app/_address_form.html" %}
+    <div class="ios-card"><h2>Vorhandenes Postfach verbinden</h2><p>Gmail, GMX, WEB.DE, iCloud und weitere.</p><a href="{% url 'mail_accounts' %}" class="ios-btn">Postfach verbinden</a></div>
+</div>{% endblock %}

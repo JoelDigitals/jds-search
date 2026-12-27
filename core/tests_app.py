@@ -122,6 +122,44 @@ class AppTests(TestCase):
     def test_admin_login_cannot_skip_the_app(self):
         self.assertRedirects(self.client.get("/admin/login/?next=/admin/"), "/login/?next=/admin/")
 
+    def test_login_with_the_app_instead_of_the_password(self):
+        self.client.post("/login/", {"username": "mia", "next": "/notes/"})
+        self.assertNotContains(self.client.get("/login/password/"), "App bestätigen")
+        self.client.post("/login/password/", {"action": "app"})
+        self.assertFalse(self.app.approvals)
+        self.link()
+        self.assertContains(self.client.get("/login/password/"), "App bestätigen")
+        self.assertRedirects(self.client.post("/login/password/", {"action": "app"}), "/login/confirm/")
+        self.client.post("/login/confirm/")
+        self.assertIsNone(self.user_id())
+        self.app.answer("approved")
+        self.assertRedirects(self.client.post("/login/confirm/"), "/notes/", fetch_redirect_response=False)
+        self.assertEqual(self.user_id(), str(self.mia.pk))
+
+    def test_strangers_cannot_flood_the_app(self):
+        self.link()
+        for number in range(6):
+            stranger = Client()
+            stranger.post("/login/", {"username": "mia"})
+            response = stranger.post("/login/password/", {"action": "app"})
+            self.assertEqual(response.status_code, 302 if number < 5 else 200)
+            self.app.answer("denied")
+        self.assertContains(response, "Zu viele Versuche")
+
+    def test_new_account_can_be_protected(self):
+        self.client.post("/register/", {"first_name": "Lena", "next": "/notes/"})
+        self.client.post("/register/address/", {"mail_kind": "jds", "email_local": "lena"})
+        data = {"password1": "geheim123", "password2": "geheim123"}
+        self.assertRedirects(self.client.post("/register/password/", data), "/register/app/")
+        self.assertRedirects(
+            self.client.post("/register/app/", {"action": "link", "confirm_login": "on"}), "/profile/app/link/")
+        self.app.links["ABCD-2345"] = {"status": "confirmed", "email": "lena@web.example"}
+        self.assertRedirects(self.client.post("/profile/app/link/"), "/notes/", fetch_redirect_response=False)
+        link = AppLink.objects.get()
+        self.assertEqual((link.user.username, link.email, link.confirm_login), ("lena", "lena@web.example", True))
+        # The offer without a password is only for the moment after creating the account.
+        self.assertRedirects(self.client.post("/register/app/", {"action": "link"}), "/profile/")
+
     # Reset
     def test_reset(self):
         self.link(confirm_login=True)
@@ -185,6 +223,7 @@ class AppTests(TestCase):
 
     @override_settings(JOEL_DIGITALS_CLIENT_ID="")
     def test_hidden_without_credentials(self):
-        self.assertNotContains(self.client.get("/login/"), "Passwort vergessen")
+        self.client.post("/login/", {"username": "mia"})
+        self.assertNotContains(self.client.get("/login/password/"), "Passwort vergessen")
         self.client.force_login(self.mia)
         self.assertNotContains(self.client.get("/profile/"), "Joel-Digitals-App")

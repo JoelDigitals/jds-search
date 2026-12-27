@@ -3,11 +3,12 @@
     <div class="ios-mail-main mail-read"><form method="POST" class="ios-card">{% csrf_token %}{% if draft %}<input type="hidden" name="draft" value="{{ draft.pk }}">{% endif %}
         <h1>Neue Nachricht</h1>
         {% if error %}<div class="alert bad">{{ error }}</div>{% endif %}
+        {% if senders %}<div class="ios-input-group"><label for="fr">Von</label><select id="fr" name="from" class="ios-input">{% if address %}<option value="">{{ address }}</option>{% endif %}{% for a in senders %}<option value="{{ a.pk }}"{% if a.pk == sender_account.pk %} selected{% endif %}>{{ a.address }}</option>{% endfor %}</select></div>{% endif %}
         <div class="ios-input-group"><label for="to">An</label><input id="to" type="email" name="to" class="ios-input" value="{{ form.to }}" placeholder="name@beispiel.de" required></div>
         <div class="ios-input-group"><label for="su">Betreff</label><input id="su" type="text" name="subject" class="ios-input" value="{{ form.subject }}" maxlength="500"></div>
         <div class="ios-input-group"><label for="mb">Nachricht</label><textarea id="mb" name="body" class="ios-input" rows="12" placeholder="Schreib deine Nachricht oder nur Stichpunkte für JDAI">{{ form.body }}</textarea>
             <div class="assist-row"><button type="button" class="ios-btn ios-btn-sm" data-assist="mail" data-from="#mb"><svg class="ic"><use href="#i-ai"/></svg>Mit JDAI ausformulieren</button><span class="assist-info"></span></div></div>
         <div class="form-foot"><button name="action" value="send" class="ios-btn ios-btn-blue">Senden</button><button name="action" value="draft" class="ios-btn" formnovalidate>Entwurf speichern</button><a href="{% url 'mail_home' %}" class="ios-btn">Abbrechen</a></div>
-        {% if not outside %}<p class="hint">Im Moment kommen nur Nachrichten an @jds-search.de an. Andere Adressen gehen erst, wenn der Betreiber den Versand eingerichtet hat.</p>{% endif %}
+        {% if address and not outside %}<p class="hint">Von {{ address }} kommen im Moment nur Nachrichten an @jds-search.de an. {% if senders %}Für andere Empfänger wähle oben dein verbundenes Postfach.{% else %}Andere Adressen gehen erst, wenn der Betreiber den Versand eingerichtet hat.{% endif %}</p>{% endif %}
     </form></div>
 </div>{% endblock %}

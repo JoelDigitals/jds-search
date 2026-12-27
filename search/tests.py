@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from present.models import BusinessProfile, BusinessReview
 from . import engine, snapshot
-from .models import AdCampaign, RoadReport, SearchIndex
+from .models import AdCampaign, RoadReport, SearchIndex, SearchQuery
 
 
 @override_settings(SEARCH_SNAPSHOTS=True)
@@ -128,7 +128,37 @@ class ResultPageTests(TestCase):
             self.addCleanup(patcher.stop)
 
     def page(self, params=""):
-        return self.client.get("/search/?q=xyzzy" + params)
+        return self.client.get("/search/?q=xyzzy&live=1" + params)
+
+    def test_own_hits_do_not_wait_for_the_web(self):
+        user = User.objects.create_user("w")
+        ad = AdCampaign.objects.create(advertiser=user, title="A", description="B", target_url="https://a.de/",
+                                       keywords="xyzzy", budget=5)
+        SearchIndex.objects.create(url="https://eigen.de/", title="Xyzzy")
+        page = self.client.get("/search/?q=xyzzy")
+        self.assertContains(page, "https://eigen.de/")
+        self.assertContains(page, 'data-url="?q=xyzzy&amp;live=1"')
+        self.assertNotContains(page, "Keine Ergebnisse")
+        self.assertNotContains(page, 'id="serpQuery"')  # the answer needs the web hits
+        self.assertEqual((self.calls, SearchQuery.objects.count()), ([], 0))
+        page = self.page()
+        self.assertContains(page, "https://s0.de/")
+        self.assertContains(page, 'id="serpQuery"')
+        self.assertNotContains(page, 'id="serpLive"')
+        self.assertNotContains(page, "live=1")
+        ad.refresh_from_db()
+        self.assertEqual((SearchQuery.objects.count(), ad.impressions), (1, 1))
+
+    def test_later_page_waits_for_its_hits(self):
+        page = self.client.get("/search/?q=xyzzy&page=3")
+        self.assertContains(page, "page=3&amp;live=1")
+        self.assertEqual((page.context["page"], page.context["results"], self.calls), (3, [], []))
+
+    def test_businesses_need_no_web_search(self):
+        for params in ("&type=business", "&type=place", "&rating=4", "&open=1"):
+            with self.subTest(params):
+                self.assertNotContains(self.client.get("/search/?q=xyzzy" + params), 'id="serpLive"')
+        self.assertEqual(self.calls, [])
 
     def test_pages(self):
         seen = []

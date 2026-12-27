@@ -1,0 +1,5 @@
+<form method="POST" action="{% url 'mail_address' %}" class="ios-card">{% csrf_token %}
+    <h2>JDS-Adresse anlegen</h2>
+    <div class="ios-input-group"><label for="ml">Neue Adresse</label><div class="mail-local"><input id="ml" type="text" name="email_local" class="ios-input" value="{{ user.username|lower }}" maxlength="63" autocapitalize="none" required><span>@jds-search.de</span></div></div>
+    <button class="ios-btn ios-btn-blue">Adresse anlegen</button>
+</form>

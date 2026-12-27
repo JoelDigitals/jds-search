@@ -1,9 +1,6 @@
-{% extends "base.html" %}{% block title %}{{ title }} – JDS{% endblock %}{% block content %}
-<div class="ios-auth-center"><div class="ios-auth-card"><h1><span>J</span>DS</h1><h2>{{ title }}</h2>
-{% if error %}<p class="auth-error" role="alert">{{ error }}</p>{% endif %}
-<p class="auth-text">Öffne die Joel-Digitals-App und tippe dort auf diese Zahl:</p>
+{% extends "core/auth_base.html" %}{% block title %}{{ title }} – JDS{% endblock %}{% block head %}{{ title }}{% endblock %}{% block sub %}<p>Öffne die Joel-Digitals-App und tippe dort auf diese Zahl</p>{% endblock %}{% block body %}
 <div class="auth-code">{{ code }}</div>
 <p class="auth-text">Hier geht es dann von selbst weiter. Die Anfrage gilt 5 Minuten.</p>
 <form method="POST" data-app-wait>{% csrf_token %}<button class="ios-submit">Ich habe bestätigt</button></form>
 <div class="auth-links"><a href="{% url back %}">Abbrechen</a></div>
-</div></div>{% endblock %}
+{% endblock %}

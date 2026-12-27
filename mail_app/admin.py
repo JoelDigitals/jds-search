@@ -1,11 +1,17 @@
 from django.contrib import admin
-from .models import Email, UserEmail
+from .models import Email, MailAccount, UserEmail
 
 
 @admin.register(UserEmail)
 class UserEmailAdmin(admin.ModelAdmin):
     list_display = ["user", "address"]
     search_fields = ["address", "user__username"]
+
+
+@admin.register(MailAccount)
+class MailAccountAdmin(admin.ModelAdmin):
+    list_display = ["user", "address", "kind", "last_sync", "error"]
+    exclude = ["secret"]
 
 
 @admin.register(Email)

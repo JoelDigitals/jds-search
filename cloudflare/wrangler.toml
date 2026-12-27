@@ -1,0 +1,17 @@
+# Kostenloses Cloudflare-Pages-Projekt, das nur aus dem Worker seite/_worker.js besteht. Die Domain bleibt bei Strato.
+# In diesem Ordner:
+#   npx wrangler login
+#   npx wrangler pages project create jds-search --production-branch master
+#   npx wrangler pages secret put PROXY_KEY --project-name jds-search   (derselbe Zufallswert wie JDS_PROXY_KEY bei Render)
+#   npx wrangler pages deploy --branch master
+# Danach für jede Subdomain (auth, mail, maps, planner, notes, ...):
+#   1. Cloudflare: Projekt > Custom domains > auth.jds-search.de hinzufügen
+#   2. Strato: bei der Subdomain einen CNAME auf <projekt>.pages.dev setzen
+# Die Reihenfolge ist wichtig, sonst zeigt Cloudflare Fehler 522. jds-search.de selbst zeigt weiter direkt auf Render:
+# Ohne Cloudflare-Nameserver erlaubt Cloudflare nur Subdomains.
+name = "jds-search"
+pages_build_output_dir = "./seite"
+compatibility_date = "2026-06-01"
+
+[vars]
+ORIGIN = "https://jds-search.onrender.com"

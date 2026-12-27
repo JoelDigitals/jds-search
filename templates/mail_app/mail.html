@@ -7,4 +7,15 @@
             <a href="{% url 'mail_detail' m.pk %}"><span class="ios-mail-from">{% if m.folder == 'sent' or m.folder == 'draft' %}An: {{ m.recipient|default:"(offen)" }}{% else %}{{ m.sender }}{% endif %}</span><span class="ios-mail-subj">{{ m.subject }}<em>{{ m.body|truncatechars:90 }}</em></span><span class="ios-mail-date">{{ m.created_at|date:"j. M" }}</span></a>
         </div>{% empty %}<div class="ios-empty">{% if query %}Keine E-Mail passt zu „{{ query }}“.{% elif current_folder == 'inbox' %}Dein Posteingang ist leer.{% else %}Hier liegen keine E-Mails.{% endif %}</div>{% endfor %}
     </div>
-</div>{% endblock %}
+</div>
+{% if sync_due %}<script>
+(function () {
+  var body = new URLSearchParams({csrfmiddlewaretoken: '{{ csrf_token }}'}), found = 0, left = 5;
+  (function next() {
+    fetch('{% url "mail_sync" %}', {method: 'POST', body: body, credentials: 'same-origin'})
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (d) { found += d.new || 0; if (d.more && --left) next(); else if (found) location.reload(); })
+      .catch(function () {});
+  })();
+})();
+</script>{% endif %}{% endblock %}
