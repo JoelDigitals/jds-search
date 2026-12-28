@@ -16,11 +16,6 @@ def file_version(name):
         return hashlib.sha256(file.read()).hexdigest()[:10]
 
 
-def add_headers(headers, path, url):
-    """Browsers show the stored file at once and look for a new one afterwards."""
-    headers["Cache-Control"] = f"public, max-age={settings.WHITENOISE_MAX_AGE}, stale-while-revalidate=2592000"
-
-
 class VersionedStaticFilesStorage(StaticFilesStorage):
     """Adds ?v=<version>, so browsers may keep files and still get the new ones after a deploy."""
 

@@ -254,7 +254,11 @@ if os.environ.get("RENDER"):
     WHITENOISE_AUTOREFRESH = False
     WHITENOISE_USE_FINDERS = True
     WHITENOISE_MAX_AGE = 86400 if STATIC_VERSION else 60
-    WHITENOISE_ADD_HEADERS_FUNCTION = "core.static_storage.add_headers"
+
+    def WHITENOISE_ADD_HEADERS_FUNCTION(headers, path, url):
+        """Browsers show the stored file at once and look for a new one afterwards."""
+        headers["Cache-Control"] = f"public, max-age={WHITENOISE_MAX_AGE}, stale-while-revalidate=2592000"
+
 
 # Without this Django stays silent about crashes as soon as DEBUG is off.
 if not DEBUG:

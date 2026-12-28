@@ -1,13 +1,17 @@
 import base64
 import imaplib
 import json
+import os
 import re
+import subprocess
+import sys
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 import requests
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
@@ -847,6 +851,16 @@ class SearchTests(JDSTestCase):
         self.assertEqual(self.client.get("/search/admin/").status_code, 200)
         self.client.post(f"/search/admin/delete/{page.pk}/")
         self.assertFalse(SearchIndex.objects.exists())
+
+    def test_server_starts_with_the_settings_of_render(self):
+        env = {**os.environ, "RENDER": "true", "RENDER_GIT_COMMIT": "abc", "DJANGO_DEBUG": "False", "USE_SUPABASE": "False",
+               "SQLITE_PATH": ":memory:", "RENDER_EXTERNAL_URL": ""}
+        code = ("from jds_search.wsgi import application as app\n"
+                "from django.test import Client\n"
+                "answer = Client().get('/static/css/style.css', secure=True)\n"
+                "print(answer.status_code, answer['Cache-Control'])")
+        done = subprocess.run([sys.executable, "-c", code], env=env, cwd=settings.BASE_DIR, capture_output=True, text=True, timeout=60)
+        self.assertIn("200 public, max-age=86400, stale-while-revalidate", done.stdout, done.stderr[-1500:])
 
     def test_crawlers_and_scanners_are_turned_away(self):
         for agent in ("Mozilla/5.0 (compatible; GPTBot/1.4)", "ClaudeBot/1.0"):
