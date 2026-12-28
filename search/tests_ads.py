@@ -92,7 +92,7 @@ class CampaignTests(TestCase):
 
     def test_price_change_keeps_what_was_spent(self):
         self.edit(cost_per_click="0.10")
-        self.client.get(f"/search/ads/click/{self.ad.pk}/")
+        self.client_class().get(f"/search/ads/click/{self.ad.pk}/")
         self.ad.refresh_from_db()
         self.assertEqual((self.ad.spent, self.ad.clicks), (Decimal("4.10"), 1))
 

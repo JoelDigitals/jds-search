@@ -21,17 +21,19 @@ from marketplace.models import CartItem, Product
 from notes.models import Note
 from planner.models import Calendar, Event
 from present.models import BusinessProfile, BusinessReview
+from search import ads, ads_manager
 from search.models import AdCampaign, DomainVerification, SearchIndex, SearchQuery, Wallet
 
 PUBLIC = [
     "/", "/login/", "/register/", "/translate/", "/news/", "/developer/", "/search/", "/search/?q=test",
     "/search/maps/", "/search/privacy/", "/impressum/", "/nutzungsbedingungen/", "/search/dns-guide/", "/jdai/", "/planner/", "/marketplace/",
-    "/insights/", "/present/", "/api/", "/robots.txt", "/sitemap.xml", "/api/v1/search/?q=a",
+    "/insights/", "/present/", "/search/ads/", "/api/", "/robots.txt", "/sitemap.xml", "/api/v1/search/?q=a",
     "/api/v1/search/stats/", "/api/v1/marketplace/products/",
 ]
 PRIVATE = [
     "/profile/", "/mail/", "/mail/accounts/", "/mail/compose/", "/mail/folder/starred/", "/planner/create/", "/marketplace/create/",
-    "/marketplace/cart/", "/present/my/", "/notes/", "/search/history/", "/console/", "/search/ads/",
+    "/marketplace/cart/", "/present/my/", "/notes/", "/search/history/", "/console/", "/search/ads/campaigns/",
+    "/search/ads/keywords/", "/search/ads/terms/", "/search/ads/billing/",
     "/search/ads/create/", "/search/wallet/topup/",
 ]
 
@@ -75,7 +77,7 @@ class PageTests(JDSTestCase):
         self.assertNotContains(page, 'href="/mail/')
         self.assertContains(page, 'href="/notes/"')  # other services keep their path
         for host, title in (("search", "JDS"), ("maps", "Maps"), ("planner", "Kalender"), ("notes", "Notizen"),
-                            ("jdai", "JDAI"), ("ads", "Ads Manager"), ("api", "API"), ("news", "News"),
+                            ("jdai", "JDAI"), ("ads", "JDS Ads"), ("api", "API"), ("news", "News"),
                             ("marketplace", "Markt"), ("present", "JDS"), ("insights", "Insights"), ("translate", "JDS")):
             with self.subTest(host):
                 self.assertContains(get(host, "/"), title)
@@ -846,6 +848,45 @@ class SearchTests(JDSTestCase):
         self.client.post(f"/search/admin/delete/{page.pk}/")
         self.assertFalse(SearchIndex.objects.exists())
 
+    def test_crawlers_and_scanners_are_turned_away(self):
+        for agent in ("Mozilla/5.0 (compatible; GPTBot/1.4)", "ClaudeBot/1.0"):
+            self.assertEqual(self.client.get("/search/?q=tee", headers={"User-Agent": agent}).status_code, 403)
+            self.assertEqual(self.client.get("/search/", headers={"User-Agent": agent}).status_code, 200)
+        phone = "Mozilla/5.0 (Linux; Android 13; CUBOT NOTE 50) Chrome/133"
+        self.assertEqual(self.client.get("/search/?q=tee", headers={"User-Agent": phone}).status_code, 200)
+        for path in ("/.git/config", "/wp-login.php", "/.env"):
+            self.assertEqual(self.client.get(path).status_code, 404)
+        self.assertNotEqual(self.client.get("/.well-known/openid-configuration").content, "Nicht gefunden".encode())
+
+    def test_ads_reports(self):
+        def ad(**extra):
+            return AdCampaign.objects.create(advertiser=self.mia, title="Rad", description="B", target_url="https://a.de/",
+                                             budget=50, cost_per_click=1, keywords="fahrrad\n[rad kaufen]", **extra)
+        first, limited = ad(), ad(daily_budget=1)
+        for _ in range(3):
+            ads_manager.shown([first, limited], "Fahrrad")
+        ads_manager.shown([first], "mia@example.de")
+        Client().get(f"/search/ads/click/{limited.pk}/?for=fahrrad")
+        self.assertEqual([item.pk for item in ads.pick(ads_manager.running(), "fahrrad", 5)], [first.pk])
+        row = first.stats.get(term="fahrrad")
+        self.assertEqual((row.impressions, row.keyword), (3, "fahrrad"))
+        page = self.client.get("/search/ads/")
+        self.assertEqual([tile["value"] for tile in page.context["tiles"]], ["1", "7", "1,00 €", "14,3 %", "1,00 €"])
+        page = self.client.get(f"/search/ads/terms/?campaign={first.pk}")
+        self.assertEqual([row["term"] for row in page.context["rows"]], ["fahrrad"])
+        self.assertNotContains(page, "mia@example")
+        self.assertEqual(self.client.get("/search/ads/keywords/").context["rows"][0]["clicks"], 1)
+        self.client.post("/search/ads/terms/", {"campaign": first.pk, "term": "fahrrad gratis", "action": "exclude"})
+        first.refresh_from_db()
+        self.assertEqual(first.negative_keywords, "fahrrad gratis")
+        self.assertEqual(self.client.get("/search/ads/billing/").context["reserved"], 99)
+        self.client.force_login(self.tom)
+        self.assertEqual(self.client.get("/search/ads/").context["campaigns"], [])
+        self.assertEqual(self.client.post(f"/search/ads/{first.pk}/delete/").status_code, 404)
+        self.client.force_login(self.mia)
+        self.client.post(f"/search/ads/{limited.pk}/delete/")
+        self.assertEqual(Wallet.objects.get(user=self.mia).balance, 49)
+
     def test_wallet_and_ads(self):
         ad = {"title": "A", "target_url": "https://a.de", "budget": "20", "cost_per_click": "10"}
         with override_settings(DEMO_WALLET=False):
@@ -857,10 +898,15 @@ class SearchTests(JDSTestCase):
         self.client.post("/search/ads/create/", ad)
         self.assertEqual(Wallet.objects.get(user=self.mia).balance, 30)
         campaign = AdCampaign.objects.get()
-        for _ in range(2):
-            self.client.get(f"/search/ads/click/{campaign.pk}/")
+        click = f"/search/ads/click/{campaign.pk}/?for=tee"
+        self.client.get(click)  # the own click is free
+        for visitor in ("1.1.1.1", "1.1.1.1", "2.2.2.2"):
+            Client().get(click, headers={"X-Forwarded-For": visitor})
         campaign.refresh_from_db()
         self.assertFalse(campaign.is_active)
+        self.assertEqual((campaign.clicks, campaign.spent), (2, 20))
+        stat = campaign.stats.get()
+        self.assertEqual((stat.term, stat.clicks, stat.cost), ("tee", 2, 20))
 
     def test_domain_must_be_public(self):
         for domain in ("127.0.0.1", "localhost", "a.de:80", "x@y.de", "https://"):

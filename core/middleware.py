@@ -1,7 +1,7 @@
 import re
 
 from django.conf import settings
-from django.http import HttpResponseRedirect
+from django.http import HttpResponse, HttpResponseRedirect
 from django.shortcuts import redirect
 from django.urls import Resolver404, resolve
 from django.utils.crypto import constant_time_compare
@@ -104,6 +104,29 @@ def auth_address(request, prefix):
         if target.startswith("/") and not target.startswith("//"):
             query["next"] = f"https://{request.get_host()}{short_path(target, prefix) if prefix else target}"
     return f"https://{settings.AUTH_HOST}{request.path}" + (f"?{query.urlencode()}" if query else "")
+
+
+CRAWLER = re.compile(r"(?<!cu)bot\b|crawler|spider|slurp|meta-externalagent", re.I)  # Cubot makes phones
+PROBE = re.compile(r"/\.(?!well-known/)|\.(php\d?|aspx?|jsp|cgi|env|sql|bak)$|/wp-(admin|includes|content|login)", re.I)
+
+
+class CrawlerMiddleware:
+    """Turns away crawlers from searches and scanners looking for security holes, before they cost any time.
+
+    Every search page links to dozens of others, so crawlers never come to an end there. robots.txt says the same.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if PROBE.search(request.path):
+            return HttpResponse("Nicht gefunden", status=404, content_type="text/plain; charset=utf-8")
+        if ("q" in request.GET or "/ads/click/" in request.path or request.path.startswith("/click/")) \
+                and CRAWLER.search(request.headers.get("User-Agent", "")):
+            return HttpResponse("Suchergebnisse sind laut robots.txt nicht für Crawler gedacht.", status=403,
+                                content_type="text/plain; charset=utf-8")
+        return self.get_response(request)
 
 
 class CloudflareMiddleware:

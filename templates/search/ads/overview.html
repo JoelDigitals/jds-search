@@ -1,0 +1,13 @@
+{% extends "search/ads/base.html" %}{% load static %}{% block ads_title %}Übersicht{% endblock %}{% block ads %}
+<h1>Übersicht</h1><p class="acc-intro">So laufen deine Anzeigen in der JDS-Suche.</p>
+{% if campaigns %}<div class="in" id="insights">{% include "search/ads/_bar.html" %}
+<section class="acc-card in-main"><div class="in-tiles">{% for t in tiles %}{% if forloop.counter < 4 %}<button type="button" data-metric="{{ t.key }}" aria-pressed="{% if forloop.first %}true{% else %}false{% endif %}">{% else %}<div>{% endif %}<span>{{ t.label }}</span><strong>{{ t.value }}</strong>{% include "insights/_delta.html" %}{% if forloop.counter < 4 %}</button>{% else %}</div>{% endif %}{% endfor %}</div>
+<div class="in-legend"><span><i></i>Dieser Zeitraum</span><span><i class="old"></i>Zeitraum davor</span></div><div class="in-chart" id="chart"></div>
+<details class="in-table"><summary>Als Tabelle</summary><div><table id="table"></table></div></details></section></div>
+{% if advice %}<section class="acc-card con-top"><h2>Empfehlungen</h2>{% for ad, title, text in advice %}<div class="set-row"><span><b>{{ title }}</b><small>{{ ad.title|truncatechars:60 }}: {{ text }}</small></span><a href="{% url 'ads_edit' ad.pk %}" class="ios-btn">Ansehen</a></div>{% endfor %}</section>{% endif %}
+<section class="acc-card"><h2>Beste Kampagnen</h2><div class="con-scroll"><table class="con-table"><thead><tr><th>Kampagne</th><th>Klicks</th><th>Impressionen</th><th>Klickrate</th><th>Ø CPC</th><th>Kosten</th></tr></thead><tbody>
+{% for c in top %}<tr><td><a href="?campaign={{ c.pk }}&amp;period={{ period.key }}">{{ c.title }}</a></td>{% include "search/ads/_numbers.html" with n=c.numbers %}</tr>{% endfor %}</tbody></table></div>
+<p class="hint">Tageswerte gibt es ab dem 28. Dezember 2026. Ältere Klicks und Einblendungen stehen als Gesamtwert bei der Kampagne.</p></section>
+{{ chart|json_script:"chart-data" }}
+{% else %}<section class="acc-card ads-empty"><h2>Schalte deine erste Anzeige</h2><p>Gib deine Website an, JDAI schreibt Titel, Beschreibung und Keywords. Du zahlst nur für Klicks.</p><a href="{% url 'ads_create' %}" class="ios-btn ios-btn-blue">Neue Kampagne</a></section>{% endif %}
+{% endblock %}{% block extra_js %}{% if campaigns %}<script src="{% static 'js/insights-dashboard.js' %}"></script>{% endif %}{% endblock %}

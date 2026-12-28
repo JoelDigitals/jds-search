@@ -1,0 +1,1 @@
+<td>{{ n.clicks }}</td><td>{{ n.impressions }}</td><td>{% if n.ctr is None %}–{% else %}{{ n.ctr|floatformat:1 }} %{% endif %}</td><td>{% if n.cpc is None %}–{% else %}{{ n.cpc|floatformat:2 }} €{% endif %}</td><td>{{ n.cost|floatformat:2 }} €</td>

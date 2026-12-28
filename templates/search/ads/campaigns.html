@@ -1,0 +1,7 @@
+{% extends "search/ads/base.html" %}{% block ads_title %}Kampagnen{% endblock %}{% block ads %}
+<h1>Kampagnen</h1><p class="acc-intro">Alle Anzeigen mit Budget und Ergebnissen.</p>
+<div class="in">{% include "search/ads/_bar.html" %}</div>
+<section class="acc-card">{% if rows %}<div class="con-scroll"><table class="con-table ads-table"><thead><tr><th>Kampagne</th><th>Status</th><th>Budget</th><th>Klicks</th><th>Impressionen</th><th>Klickrate</th><th>Ø CPC</th><th>Kosten</th></tr></thead><tbody>
+{% for c in rows %}<tr><td><button type="button" class="ads-switch" role="switch" aria-checked="{{ c.is_active|yesno:'true,false' }}" data-post="{% url 'ads_toggle' c.pk %}" aria-label="{{ c.title }}" title="{% if c.is_active %}Pausieren{% else %}Fortsetzen{% endif %}"></button><span><a href="{% url 'ads_edit' c.pk %}">{{ c.title }}</a><small>Gesamt: {{ c.clicks }} Klick{{ c.clicks|pluralize:"s" }}, {{ c.impressions }} Impression{{ c.impressions|pluralize:"en" }}</small></span></td>
+<td class="ads-state {{ c.status.0 }}">{{ c.status.1 }}</td><td>{{ c.budget|floatformat:2 }} €<small>{% if c.daily_budget %}{{ c.daily_budget|floatformat:2 }} € pro Tag{% else %}Rest {{ c.remaining_budget|floatformat:2 }} €{% endif %}</small></td>{% include "search/ads/_numbers.html" with n=c.numbers %}</tr>{% endfor %}</tbody></table></div>
+{% else %}<p class="hint">Noch keine Kampagnen. <a href="{% url 'ads_create' %}">Erste Kampagne erstellen</a></p>{% endif %}</section>{% endblock %}

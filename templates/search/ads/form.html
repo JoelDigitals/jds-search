@@ -1,17 +1,15 @@
-{% extends "base.html" %}{% block title %}{% if ad %}Anzeige bearbeiten{% else %}Neue Anzeige{% endif %} – JDS Ads{% endblock %}{% block content %}
-<div class="ios-form-page">
-    <h2>{% if ad %}Anzeige bearbeiten{% else %}Neue Anzeige{% endif %}</h2>
+{% extends "search/ads/base.html" %}{% block ads_title %}{% if ad %}Kampagne bearbeiten{% else %}Neue Kampagne{% endif %}{% endblock %}{% block ads %}
+<div class="ads-form">
+    <h1>{% if ad %}Kampagne bearbeiten{% else %}Neue Kampagne{% endif %}</h1>
     {% if error %}<div class="alert bad">{{ error }}</div>{% endif %}
-    <div class="ios-card list-row"><div>Dein Guthaben (<a href="{% url 'wallet_topup' %}">aufladen</a>)</div><strong>{{ wallet.balance|floatformat:2 }} &euro;</strong></div>
-    <form method="POST" id="adForm">{% csrf_token %}
+    <form method="POST" id="adForm">{% csrf_token %}<div class="ads-steps">
     <div class="ios-card"><div class="ios-card-h">1. Deine Website</div>
         <div class="ios-input-group"><label for="au">Ziel-URL</label><input type="url" id="au" name="target_url" class="ios-input" value="{{ form.target_url }}" maxlength="200" placeholder="https://..." required></div>
         <div class="ios-input-group"><label for="ah">Was willst du bewerben? (optional)</label><input id="ah" class="ios-input" maxlength="500" placeholder="z.B. Pizza-Lieferung in Berlin-Mitte"></div>
         <button type="button" class="ios-btn ios-btn-blue" id="adAi"><svg class="ic"><use href="#i-ai"/></svg>Mit KI einrichten</button> <span class="assist-info" id="adInfo" role="status">JDAI liest die Metadaten deiner Website und füllt alles aus.</span></div>
     <div class="ios-card"><div class="ios-card-h">2. Deine Anzeige</div>
         <div class="ios-input-group"><label for="at">Titel</label><input id="at" name="title" class="ios-input" value="{{ form.title }}" maxlength="200" required></div>
-        <div class="ios-input-group"><label for="ad">Beschreibung</label><textarea id="ad" name="description" class="ios-input" rows="3" maxlength="500" required>{{ form.description }}</textarea></div>
-        <div class="ad-preview" aria-hidden="true"><small><b>Anzeige</b> · <span id="pu"></span></small><strong id="pt"></strong><p id="pd"></p></div></div>
+        <div class="ios-input-group"><label for="ad">Beschreibung</label><textarea id="ad" name="description" class="ios-input" rows="3" maxlength="500" required>{{ form.description }}</textarea></div></div>
     <div class="ios-card"><div class="ios-card-h">3. Wann sie erscheint</div>
         <div class="ios-input-group"><label for="ak">Keywords (eins pro Zeile, höchstens 50)</label><textarea id="ak" name="keywords" class="ios-input" rows="7" placeholder="pizza bestellen&#10;&quot;pizza berlin&quot;&#10;[pizza lieferdienst]">{{ form.keywords }}</textarea></div>
         <ul class="ad-help"><li><code>pizza bestellen</code> passt auch zu Synonymen, Mehrzahl und Tippfehlern</li><li><code>"pizza berlin"</code> nur, wenn genau diese Wortgruppe vorkommt</li><li><code>[pizza berlin]</code> nur bei genau dieser Suche</li></ul>
@@ -22,11 +20,14 @@
     <div class="ios-card"><div class="ios-card-h">4. Budget</div>
         <div class="ios-form-row">
             <div class="ios-input-group ios-flex-1"><label for="ab">Budget (&euro;)</label><input type="number" id="ab" name="budget" class="ios-input" value="{% if ad and not error %}{{ form.budget|stringformat:'.2f' }}{% else %}{{ form.budget|default:'5' }}{% endif %}" step="0.01" min="1" required></div>
+            <div class="ios-input-group ios-flex-1"><label for="abd">Pro Tag höchstens (&euro;, optional)</label><input type="number" id="abd" name="daily_budget" class="ios-input" value="{% if ad and not error %}{% if form.daily_budget %}{{ form.daily_budget|stringformat:'.2f' }}{% endif %}{% else %}{{ form.daily_budget }}{% endif %}" step="0.01" min="0.01"></div>
             <div class="ios-input-group ios-flex-1"><label for="ac">Kosten pro Klick (&euro;)</label><input type="number" id="ac" name="cost_per_click" class="ios-input" value="{% if ad and not error %}{{ form.cost_per_click|stringformat:'.2f' }}{% else %}{{ form.cost_per_click|default:'0.10' }}{% endif %}" step="0.01" min="0.01" required></div>
         </div>
-        <p class="auth-text">Du zahlst nur für Klicks. Oben steht die Anzeige, die am besten zur Suche passt; bei gleicher Passung die mit dem höheren Klickpreis.{% if ad %} Bisher ausgegeben: {{ ad.spent|floatformat:2 }} &euro;. Mehr Budget wird von deinem Guthaben abgebucht, weniger wird zurückgebucht.{% endif %}</p></div>
-    <div class="form-foot"><button class="ios-btn ios-btn-blue">{% if ad %}Speichern{% else %}Mit Guthaben schalten{% endif %}</button><a href="{% url 'ads_home' %}" class="ios-btn">Abbrechen</a></div>
+        <p class="auth-text">Dein Guthaben: {{ wallet.balance|floatformat:2 }} &euro; (<a href="{% url 'wallet_topup' %}">aufladen</a>). Du zahlst nur für Klicks. Oben steht die Anzeige, die am besten zur Suche passt; bei gleicher Passung die mit dem höheren Klickpreis.{% if ad %} Bisher ausgegeben: {{ ad.spent|floatformat:2 }} &euro;. Mehr Budget wird von deinem Guthaben abgebucht, weniger wird zurückgebucht.{% endif %}</p></div>
+    <div class="form-foot"><button class="ios-btn ios-btn-blue">{% if ad %}Speichern{% else %}Mit Guthaben schalten{% endif %}</button><a href="{% url 'ads_campaigns' %}" class="ios-btn">Abbrechen</a></div></div>
+    <aside class="ads-side" aria-hidden="true"><b>Vorschau</b><div class="ad-preview"><small><b>Anzeige</b> · <span id="pu"></span></small><strong id="pt"></strong><p id="pd"></p></div><small>So steht die Anzeige über den Suchergebnissen.</small></aside>
     </form>
+    {% if ad %}<form method="POST" action="{% url 'ads_delete' ad.pk %}" class="ios-card set-row" data-ask="Kampagne mit allen Zahlen entfernen?">{% csrf_token %}<span><b>Kampagne entfernen</b><small>Das restliche Budget kommt zurück auf dein Guthaben.</small></span><button class="ios-btn ios-btn-red">Entfernen</button></form>{% endif %}
 </div>{% endblock %}{% block extra_js %}<script>
 (function () {
     function $(id) { return document.getElementById(id); }

@@ -112,8 +112,10 @@ class StoreTests(SimpleTestCase):
 
     def test_static_files_carry_the_version(self):
         from django.templatetags.static import static
+
+        from core.static_storage import file_version
         with override_settings(STATIC_VERSION="abc"):
-            self.assertEqual(static("css/style.css"), "/static/css/style.css?v=abc")
+            self.assertEqual(static("css/style.css"), "/static/css/style.css?v=" + file_version("css/style.css"))
 
 
 def web_item(number, **extra):

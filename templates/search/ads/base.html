@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% block title %}{% block ads_title %}Werbung{% endblock %} – JDS Ads{% endblock %}
+{% block content %}<main class="acc con ads">
+<nav class="acc-nav" aria-label="JDS Ads"><a href="{% url 'ads_create' %}" class="ads-new"><svg class="ic"><use href="#i-plus"/></svg>Neue Kampagne</a>
+{% for name, label, icon in menu %}<a href="{% url name %}{% if name != 'ads_billing' %}{{ query_string }}{% endif %}"{% if name == here %} class="on" aria-current="page"{% endif %}><svg class="ic"><use href="#i-{{ icon }}"/></svg>{{ label }}</a>
+{% endfor %}</nav>
+<div class="acc-main">{% block ads %}{% endblock %}</div></main>{% endblock %}

@@ -136,6 +136,7 @@ SUBDOMAIN_LINKS = set() if DEBUG else {
 JDS_PROXY_KEY = os.environ.get("JDS_PROXY_KEY", "").strip()
 
 MIDDLEWARE = [
+    "core.middleware.CrawlerMiddleware",
     "core.middleware.CloudflareMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
@@ -253,6 +254,7 @@ if os.environ.get("RENDER"):
     WHITENOISE_AUTOREFRESH = False
     WHITENOISE_USE_FINDERS = True
     WHITENOISE_MAX_AGE = 86400 if STATIC_VERSION else 60
+    WHITENOISE_ADD_HEADERS_FUNCTION = "core.static_storage.add_headers"
 
 # Without this Django stays silent about crashes as soon as DEBUG is off.
 if not DEBUG:
@@ -261,6 +263,9 @@ if not DEBUG:
         "handlers": {"stderr": {"class": "logging.StreamHandler"}},
         "loggers": {"django.request": {"handlers": ["stderr"], "level": "ERROR", "propagate": False}},
     }
+
+# The free plan of Render stops the server after 15 minutes without a visit; the next visitor waits almost a minute.
+KEEP_AWAKE_URL = os.environ.get("RENDER_EXTERNAL_URL", "") if os.environ.get("KEEP_AWAKE", "True").lower() in ("true", "1", "yes") else ""
 
 # Keep the data the search works on in memory (search/snapshot.py).
 SEARCH_SNAPSHOTS = sys.argv[1:2] != ["test"]

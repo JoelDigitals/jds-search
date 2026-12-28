@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils import timezone
 from django.contrib.auth.models import User
 from urllib.parse import urlparse
 import secrets
@@ -170,6 +171,8 @@ class AdCampaign(models.Model):
     ends_on = models.DateField(null=True, blank=True)
     budget = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     cost_per_click = models.DecimalField(max_digits=8, decimal_places=2, default=0.10)
+    # At most this much on one day; empty: no limit but the budget
+    daily_budget = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     spent = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     clicks = models.PositiveIntegerField(default=0)
     impressions = models.PositiveIntegerField(default=0)
@@ -188,6 +191,32 @@ class AdCampaign(models.Model):
 
     def remaining_budget(self):
         return max(self.budget - self.spent, 0)
+
+    @property
+    def status(self):
+        """(good, bad or empty, label)"""
+        today = timezone.localdate()
+        if not self.is_running:
+            return ("bad", "Budget aufgebraucht") if self.remaining_budget() < self.cost_per_click else ("", "Pausiert")
+        if self.ends_on and self.ends_on < today:
+            return "", "Beendet"
+        if self.starts_on and self.starts_on > today:
+            return "", f"Startet am {self.starts_on:%d.%m.%Y}"
+        return "good", "Aktiv"
+
+
+class AdStat(models.Model):
+    """What a campaign achieved on one day with one search term (see ads_manager.py)."""
+    campaign = models.ForeignKey(AdCampaign, on_delete=models.CASCADE, related_name="stats")
+    day = models.DateField()
+    term = models.CharField(max_length=200, blank=True)  # empty if it could point to a person
+    keyword = models.CharField(max_length=80, blank=True)  # the one that fitted
+    impressions = models.PositiveIntegerField(default=0)
+    clicks = models.PositiveIntegerField(default=0)
+    cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["campaign", "day", "term"], name="ad_stat_once")]
 
 
 class Wallet(models.Model):

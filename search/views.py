@@ -12,7 +12,7 @@ from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.db.models import Avg, Count, F, Q
+from django.db.models import Avg, Count, Q
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -30,7 +30,7 @@ from jdai.views import _rate_limited
 from marketplace.models import Product
 from present.models import BusinessProfile, city_from_address
 from . import ads as ad_tools
-from . import console, crawler, engine, instant, metadata, reports, snapshot
+from . import ads_manager, console, crawler, engine, instant, metadata, reports, snapshot
 from .models import AdCampaign, SearchIndex, SearchQuery, Wallet
 
 PAGE_SIZE = 10
@@ -692,10 +692,10 @@ def search_home(request):
 
         results = page_results
         if hits and active_type != "images":
-            running = snapshot.get("ads", 60, lambda: list(AdCampaign.objects.filter(is_active=True)))
+            running = snapshot.get("ads", 60, ads_manager.running)
             ads = ad_tools.pick(running, text, MAX_ADS)
             if ads and not live_url:
-                AdCampaign.objects.filter(pk__in=[ad.pk for ad in ads]).update(impressions=F("impressions") + 1)
+                ads_manager.shown(ads, query)
 
         if not live_url:
             SearchQuery.objects.create(
@@ -919,13 +919,6 @@ def delete_index(request, pk):
     return redirect("search_admin")
 
 
-@login_required
-def ads_home(request):
-    campaigns = AdCampaign.objects.filter(advertiser=request.user)
-    wallet = Wallet.objects.get_or_create(user=request.user)[0]
-    return render(request, "search/ads.html", {"campaigns": campaigns, "wallet": wallet})
-
-
 def _ad_fields(request):
     """(cleaned fields, error message)"""
     def day(name):
@@ -942,6 +935,7 @@ def _ad_fields(request):
         "negative_keywords": ad_tools.clean_keywords(request.POST.get("negative_keywords")),
         "starts_on": day("starts_on"),
         "ends_on": day("ends_on"),
+        "daily_budget": decimal_param(request.POST.get("daily_budget")),
     }
     error = ""
     if not data["title"]:
@@ -950,6 +944,8 @@ def _ad_fields(request):
         error = "Die Ziel-URL muss mit https:// beginnen und darf höchstens 200 Zeichen haben."
     elif data["starts_on"] and data["ends_on"] and data["ends_on"] < data["starts_on"]:
         error = "Das Ende liegt vor dem Start."
+    elif data["daily_budget"] is not None and data["daily_budget"] < (decimal_param(request.POST.get("cost_per_click", "0.10")) or 0):
+        error = "Das Tagesbudget muss für mindestens einen Klick reichen."
     site = request.session.get("ad_site") or {}
     if site.get("url") == data["target_url"]:
         data["site_text"] = site["text"]
@@ -973,8 +969,8 @@ def ads_create(request):
         else:
             AdCampaign.objects.create(advertiser=request.user, budget=budget, cost_per_click=cpc, **data)
             messages.success(request, f"Die Kampagne „{data['title']}“ läuft.")
-            return redirect("ads_home")
-    return render(request, "search/ads_form.html", {"wallet": wallet, "error": error, "form": request.POST})
+            return redirect("ads_campaigns")
+    return render(request, "search/ads/form.html", {"menu": ads_manager.MENU, "here": "ads_campaigns", "wallet": wallet, "error": error, "form": request.POST})
 
 
 def _change_budget(ad, budget, cpc):
@@ -1018,9 +1014,9 @@ def ads_edit(request, pk):
                 setattr(ad, key, value)
             ad.save(update_fields=list(data))
             messages.success(request, "Gespeichert.")
-            return redirect("ads_home")
+            return redirect("ads_campaigns")
     wallet = Wallet.objects.get_or_create(user=request.user)[0]
-    return render(request, "search/ads_form.html", {"ad": ad, "wallet": wallet, "error": error, "form": form})
+    return render(request, "search/ads/form.html", {"menu": ads_manager.MENU, "here": "ads_campaigns", "ad": ad, "wallet": wallet, "error": error, "form": form})
 
 
 @login_required
@@ -1032,7 +1028,7 @@ def ads_toggle(request, pk):
     else:
         ad.is_active = not ad.is_active
         ad.save(update_fields=["is_active"])
-    return redirect("ads_home")
+    return redirect("ads_campaigns")
 
 
 @login_required
@@ -1084,20 +1080,6 @@ def wallet_topup(request):
             wallet.save()
             context["success"] = f"{amount} EUR Demo-Guthaben hinzugefügt."
     return render(request, "search/wallet_topup.html", context)
-
-
-def ad_click(request, ad_id):
-    ad = get_object_or_404(AdCampaign, pk=ad_id, is_active=True)
-    if ad.remaining_budget() < ad.cost_per_click:
-        ad.is_active = False
-        ad.save()
-        return redirect(ad.target_url)
-    AdCampaign.objects.filter(pk=ad.pk).update(clicks=F("clicks") + 1, spent=F("spent") + ad.cost_per_click)
-    ad.refresh_from_db()
-    if ad.remaining_budget() < ad.cost_per_click:
-        ad.is_active = False
-        ad.save(update_fields=["is_active"])
-    return HttpResponseRedirect(ad.target_url)
 
 
 def map_businesses():
@@ -1236,6 +1218,9 @@ def robots_view(request):
         "Disallow: /api/v1/",
         # Result pages: not wanted by Google, and every visit would use up the web search quota.
         "Disallow: /search/?",
+        "Disallow: /*?q=",
+        "Disallow: /*&q=",
+        "Disallow: /search/ads/click/",
         "Disallow: /search/autocomplete/",
         "Disallow: /search/extra/",
         "",

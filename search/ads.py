@@ -50,6 +50,14 @@ def keyword_level(keyword, query):
     return 60 if all(any(_same(word, other) for other in query) for word in words) else 0
 
 
+def matching_keyword(ad, query):
+    """The keyword that brings up the ad for this search, or an empty text."""
+    words = engine.query_words(query)
+    level, keyword = max(((keyword_level(keyword, words), keyword) for keyword in ad.keywords.splitlines()),
+                         key=lambda item: item[0], default=(0, ""))
+    return keyword if level else ""
+
+
 def relevance(ad, query):
     words = engine.query_words(query)
     if not words:
@@ -76,6 +84,8 @@ def pick(ads, query, count):
         if (ad.starts_on and ad.starts_on > today) or (ad.ends_on and ad.ends_on < today):
             continue
         if ad.remaining_budget() < ad.cost_per_click:
+            continue
+        if ad.daily_budget and getattr(ad, "spent_today", 0) + ad.cost_per_click > ad.daily_budget:
             continue
         level = relevance(ad, query)
         if level:

@@ -1,0 +1,8 @@
+{% extends "search/ads/base.html" %}{% block ads_title %}Suchbegriffe{% endblock %}{% block ads %}
+<h1>Suchbegriffe</h1><p class="acc-intro">Wonach Leute gesucht haben, als deine Anzeige erschien.</p>
+<div class="in">{% include "search/ads/_bar.html" %}</div>
+<section class="acc-card">{% if rows or rare %}<div class="con-scroll"><table class="con-table"><thead><tr><th>Suchbegriff</th><th>Klicks</th><th>Impressionen</th><th>Klickrate</th><th>Ø CPC</th><th>Kosten</th><th><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
+{% for row in rows %}<tr><td>{{ row.term }}<small>{{ row.campaign.title|truncatechars:40 }}{% if row.keyword %}, Keyword {{ row.keyword }}{% endif %}</small></td>{% include "search/ads/_numbers.html" with n=row %}<td><form method="POST" class="ads-acts">{% csrf_token %}<input type="hidden" name="campaign" value="{{ row.campaign.pk }}"><input type="hidden" name="term" value="{{ row.term }}">{% if row.excluded %}Ausgeschlossen{% else %}{% if not row.known %}<button name="action" value="add" class="link-btn">Als Keyword</button>{% endif %}<button name="action" value="exclude" class="link-btn">Ausschließen</button>{% endif %}</form></td></tr>{% endfor %}
+{% if rare %}<tr><td><em>Weitere Suchbegriffe</em></td>{% include "search/ads/_numbers.html" with n=rare %}<td></td></tr>{% endif %}</tbody></table></div>
+<p class="hint">Begriffe mit weniger als {{ least }} Impressionen stehen zusammengefasst unter „Weitere Suchbegriffe“, damit niemand erkennbar wird.</p>
+{% else %}<p class="hint">Noch keine Daten in diesem Zeitraum.</p>{% endif %}</section>{% endblock %}
