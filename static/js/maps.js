@@ -561,8 +561,8 @@
     if (!$('rOut')) return;
     $('rOut').innerHTML = routes.map(function (r, i) {
       return '<button class="mp-option' + (i === chosen ? ' on' : '') + '" data-r="' + i + '"><b' + (r.delay ? ' class="slow"' : '') + '>' + time(lasts(r)) + '</b><span>' + dist(r.length) + '</span><small>' + esc([r.via && 'über ' + r.via, 'Ankunft ' + clock(lasts(r))].concat(r.notes).filter(Boolean).join(' · ')) + '</small>' + (r.delay ? '<em>davon ' + r.delay + ' Min. durch Verkehr</em>' : '') + '</button>';
-    }).join('') + hazardList(routes[chosen]) + '<div class="mp-go"><button class="ios-btn ios-btn-blue" data-do="nav">' + svg('route') + 'Navigation starten</button><button class="ios-btn" data-do="shareroute">' + svg('share') + 'Teilen</button></div><div class="mp-voice" id="rVoice"></div>' +
-      '<ol class="mp-steps">' + routes[chosen].steps.map(function (s, i) { return '<li><button data-s="' + i + '"><i>' + arrow(s.type) + '</i><span>' + esc(shown(s).what) + (shown(s).where ? '<small>' + esc(shown(s).where) + '</small>' : '') + '</span>' + (s.length ? '<small>' + dist(s.length) + '</small>' : '') + '</button></li>'; }).join('') + '</ol><p class="mp-text"><small>Verkehrsmeldungen: Autobahn GmbH (nur Autobahnen) und Nutzer von JDS Maps, ohne Gewähr. Achte auf die Schilder vor Ort. Routen: Valhalla/FOSSGIS mit Daten von OpenStreetMap.</small></p>';
+    }).join('') + hazardList(routes[chosen]) + '<div class="mp-go"><button class="ios-btn ios-btn-blue" data-do="nav">' + svg('route') + 'Navigation starten</button><button class="ios-btn" data-do="shareroute">' + svg('share') + 'Teilen</button></div><div class="mp-voices" id="rVoice" role="radiogroup" aria-label="Stimme der Ansagen"></div>' +
+      '<ol class="mp-steps">' + routes[chosen].steps.map(function (s, i) { return '<li><button data-s="' + i + '"><i>' + arrow(s.type) + '</i><span>' + esc(shown(s).what) + (shown(s).where ? '<small>' + esc(shown(s).where) + '</small>' : '') + '</span>' + (s.length ? '<small>' + dist(s.length) + '</small>' : '') + '</button></li>'; }).join('') + '</ol><p class="mp-text"><small>Verkehrsmeldungen: Autobahn GmbH (nur Autobahnen) und Nutzer von JDS Maps, ohne Gewähr. Tempolimits aus OpenStreetMap, sie können fehlen oder veraltet sein. Achte auf die Schilder vor Ort. Routen: Valhalla/FOSSGIS mit Daten von OpenStreetMap.</small></p>';
     drawVoice(); autoVoice();
     if (!nav && !routes[0].asked) { var set = routes; set[0].asked = true; checkRoutes(set).then(function () {
       if (routes !== set || nav || !$('rOut') || !set[0].hazards) return;
@@ -637,7 +637,10 @@
     return 'Der Straße ' + (way === '1' ? 'einen Kilometer' : way + ' Kilometer') + ' folgen.';
   }
 
-  /* --- voice: neural voice as the standard, the best one of the device until it is loaded --- */
+  /* --- voice: the natural one or the one of the device. Only the chosen one speaks, the other never steps in. --- */
+  var pick = store.get('jds-maps-voice', '');
+  /* Before anything was chosen: the natural one as soon as it is loaded, but the same one for a whole drive. */
+  function natural() { return pick ? pick === 'natural' : nav ? nav.natural : voice.on; }
   var voice = { on: false, busy: false, clips: {}, waiting: {}, count: 0 }, mute = store.get('jds-maps-mute', false), sound = null, playing = null, turnOf = 0;
   var SAMPLE = 'In 500 Metern rechts abbiegen in die Dachauer Straße.', LOST = 'Die Route wird neu berechnet.', THERE = 'Du hast dein Ziel erreicht.';
   function canStore() { return !!(window.Worker && navigator.storage && navigator.storage.getDirectory); }
@@ -666,19 +669,19 @@
   /* Must be called once from a click, browsers block sound otherwise. */
   function audio() { sound = sound || new (window.AudioContext || window.webkitAudioContext)(); if (sound.state === 'suspended') sound.resume(); return sound; }
   function hush() { turnOf++; if (APP) APP.hush(); if (playing) { try { playing.stop(); } catch (e) {} playing = null; } if (window.speechSynthesis) speechSynthesis.cancel(); }
-  function prepareSpeech(texts) { if (voice.on && !mute) texts.filter(Boolean).forEach(clip); }
+  function prepareSpeech(texts) { if (voice.on && natural() && !mute) texts.filter(Boolean).forEach(clip); }
   function speak(text, patience) {
     if (mute || !text) return;
     hush(); var turn = turnOf; if (nav) nav.said = Date.now();
-    if (!voice.on) { speakSystem(text); return; }
-    /* A direction that comes too late is useless: the device voice steps in. */
-    var late = setTimeout(function () { if (turn === turnOf) { turn = -1; speakSystem(text); } }, patience || 2500);
+    if (!natural()) { speakSystem(text); return; }
+    /* A direction that comes too late is useless, so it is left out. */
+    var late = setTimeout(function () { if (turn === turnOf) turnOf++; }, Math.max(6000, patience || 0));
     clip(text).then(function (buffer) {
       clearTimeout(late); if (turn !== turnOf) return;
       playing = audio().createBufferSource(); playing.buffer = buffer; playing.connect(sound.destination);
       if (APP && APP.duck) { APP.duck(true); playing.onended = function () { if (turn === turnOf) APP.duck(false); }; }
       playing.start();
-    }, function () { clearTimeout(late); if (turn === turnOf) speakSystem(text); });
+    }, function () { clearTimeout(late); });
   }
   function speakSystem(text) {
     if (APP) { APP.speak(text); return; }
@@ -688,9 +691,15 @@
     var u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE'; if (best) u.voice = best; speechSynthesis.speak(u);
   }
   function drawVoice() {
-    var box = $('rVoice'); if (!box) return;
-    box.innerHTML = svg('sound') + '<div><b>Natürliche Stimme</b><small>' + (voice.on ? 'Spricht deine Ansagen.' : voice.busy ? (voice.progress < 1 ? 'Wird einmalig geladen … ' + Math.round((voice.progress || 0) * 100) + ' %' : 'Wird vorbereitet …') : voice.failed ? 'Konnte nicht geladen werden. Solange spricht dein Gerät.' : metered() ? 'Lädt im WLAN von selbst (63 MB). Solange spricht dein Gerät.' : 'Einmalig 63 MB. Solange spricht dein Gerät.') + '</small></div>' +
-      (voice.busy ? '' : '<button class="mp-pill" data-do="voice">' + (voice.on ? 'Anhören' : voice.failed ? 'Nochmal' : 'Laden') + '</button>');
+    var state = voice.on ? 'Klingt wie ein Mensch' : voice.busy ? (voice.progress < 1 ? 'Wird geladen … ' + Math.round((voice.progress || 0) * 100) + ' %' : 'Wird vorbereitet …') : voice.failed ? 'Laden hat nicht geklappt' : 'Einmalig 63 MB laden';
+    ['rVoice', 'sVoice'].forEach(function (id) {
+      var box = $(id); if (!box) return;
+      box.innerHTML = [['natural', 'Natürliche Stimme', state], ['device', 'Stimme des Geräts', 'Sofort bereit']].map(function (v) {
+        var on = (v[0] === 'natural') === natural();
+        return '<button type="button" role="radio" aria-checked="' + on + '" data-pick="' + v[0] + '"><b>' + v[1] + '</b><small>' + v[2] + '</small></button>';
+      }).join('');
+      box.onclick = function (e) { var b = e.target.closest('[data-pick]'); if (b) choose(b.dataset.pick); };
+    });
   }
   function metered() { var c = navigator.connection; return !!c && (c.saveData || c.type === 'cellular'); }
   function hello(r) { return 'Die Route startet. Fahrzeit etwa ' + time(lasts(r)).replace('Std.', lasts(r) < 7200 ? 'Stunde' : 'Stunden').replace('Min.', 'Minuten').replace(/^1 S/, 'eine S') + '.'; }
@@ -703,7 +712,7 @@
         if (first) prepareSpeech([hello(first)].concat([1, 2, 3].map(function (i) { return steps[i] && order(steps[i], steps[i + 1]); }), LOST, THERE));
         return;
       }
-      if (mute || voice.busy || voice.failed || !navigator.onLine || metered() || !routes.length || !canStore()) return;
+      if (pick === 'device' || mute || voice.busy || voice.failed || !navigator.onLine || metered() || !routes.length || !canStore()) return;
       fetchVoice().catch(function () {});
     });
   }
@@ -713,10 +722,13 @@
     return clip(SAMPLE).then(hasVoice).then(function (there) { if (!there) throw Error('not stored'); voice.busy = false; voice.on = true; drawVoice(); if (nav) prepareSpeech([nav.near]); else autoVoice(); })
       .catch(function () { voice.busy = false; voice.failed = true; drawVoice(); throw Error('voice'); });
   }
-  function loadVoice() {
-    audio();
-    if (voice.on) { var before = mute; mute = false; speak(SAMPLE, 15000); mute = before; return; }
-    fetchVoice().then(function () { if (!nav) loadVoice(); }, function () { toast('Die Stimme konnte nicht geladen werden. Es spricht die Stimme deines Geräts.'); });
+  /* Choosing a voice plays it. */
+  function choose(name) {
+    pick = name; store.set('jds-maps-voice', name); hush(); audio(); drawVoice();
+    function sample() { if (pick !== name) return; var before = mute; mute = false; speak(SAMPLE, 15000); mute = before; }
+    if (name === 'device' || voice.on) { sample(); return; }
+    if (!canStore()) { voice.failed = true; drawVoice(); toast('Dieser Browser kann die natürliche Stimme nicht speichern.'); return; }
+    if (!voice.busy) fetchVoice().then(sample, function () { toast('Die natürliche Stimme konnte nicht geladen werden.'); });
   }
   if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener('change', function () { drawVoice(); autoVoice(); });
 
@@ -788,7 +800,7 @@
     }, wait || 700);
   }
   map.on('moveend', function () { if (!nav) showHazards(); });
-  setInterval(function () { if (document.visibilityState === 'visible') { if (nav) checkRoutes([nav.route]); showHazards(); } }, 120000);
+  setInterval(function () { if (document.visibilityState === 'visible') { if (nav) checkRoutes([nav.route]).then(drawDrive); else showHazards(); } }, 120000);
 
   /* Where a point lies on a route: metres from its start, distance to it and direction of travel there. */
   function locateOn(r, p) {
@@ -842,7 +854,11 @@
     sheet.hidden = false;
   }
   function closeSheet() { sheet.hidden = true; }
-  $('mpReport').onclick = openSheet; $('navReport').onclick = openSheet;
+  $('navVoice').onclick = function () {
+    picking = ''; sheet.innerHTML = '<div class="mp-card"><h2>Stimme der Ansagen</h2><div class="mp-voices" id="sVoice" role="radiogroup" aria-label="Stimme der Ansagen"></div><button class="mp-cancel" data-cancel>Fertig</button></div>';
+    sheet.setAttribute('aria-label', 'Stimme der Ansagen'); sheet.hidden = false; drawVoice();
+  };
+  $('mpReport').onclick = $('navReport').onclick = function () { sheet.setAttribute('aria-label', 'Störung melden'); openSheet(); };
   sheet.onclick = function (e) {
     var b = e.target.closest('button');
     if (e.target === sheet || (b && b.dataset.cancel !== undefined)) { closeSheet(); return; }
@@ -908,6 +924,7 @@
     var sum = [0];
     for (var i = 1; i < r.line.length; i++) sum.push(sum[i - 1] + meters(r.line[i - 1], r.line[i]));
     nav.route = r; nav.sum = sum; nav.done = 0; nav.seg = 0; nav.step = -1; nav.off = 0;
+    nav.limits = []; nav.limitsTo = 0; nav.asking = null;
   }
   /* Nearest point of the route: first close to the last position, so that crossings do not confuse it. */
   function snap(at) {
@@ -923,11 +940,152 @@
     if (!best || best.away > 40) scan(0, line.length);
     return best;
   }
+  /* --- the map while driving: turns with the direction of travel, the position stays at the bottom in the middle --- */
+  function bearing(a, b) { return Math.atan2((b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180), b[0] - a[0]) * 180 / Math.PI; }
+  /* Turns an angle a part of the way to another one, on the shorter side. */
+  function toward(from, to, part) { return from + ((to - from + 540) % 360 + 360) % 360 * part - 180 * part; }
+  function segment(done) { var lo = 0, hi = nav.sum.length - 2; while (lo < hi) { var mid = (lo + hi + 1) >> 1; if (nav.sum[mid] <= done) lo = mid; else hi = mid - 1; } return lo; }
+  function pointAt(done) {
+    var i = segment(done), a = nav.route.line[i], b = nav.route.line[i + 1] || a, t = Math.max(0, Math.min(1, (done - nav.sum[i]) / (nav.sum[i + 1] - nav.sum[i] || 1)));
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  }
+  function driveData() {
+    function part(kind, line) { return { type: 'Feature', properties: { kind: kind }, geometry: { type: 'LineString', coordinates: line.map(function (p) { return [p[1], p[0]]; }) } }; }
+    return { type: 'FeatureCollection', features: [part('route', nav.route.line)].concat((nav.route.hazards || []).filter(function (h) { return h.until > h.done && h.kind !== 'roadwork'; }).map(function (h) {
+      return part('jam', [pointAt(h.done)].concat(nav.route.line.slice(segment(h.done) + 1, segment(h.until) + 1), [pointAt(h.until)]));
+    })) };
+  }
+  function driveStyle() {
+    var style, name = store.get('jds-maps-layer', 'map'), o = LAYERS[name] && LAYERS[name].options;
+    if (name === 'map' || !o) style = window.JDSMapStyle(isDark());
+    else style = { version: 8, sources: { picture: { type: 'raster', tiles: [LAYERS[name]._url.replace('{s}', 'a')], tileSize: 256, maxzoom: o.maxNativeZoom, attribution: o.attribution } }, layers: [{ id: 'picture', type: 'raster', source: 'picture' }] };
+    function line(id, kind, color, thin, thick) { return { id: id, type: 'line', source: 'drive', filter: ['==', ['get', 'kind'], kind], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, thin, 18, thick] } }; }
+    style.sources.drive = { type: 'geojson', data: driveData() };
+    /* Below the names, so that they stay readable. */
+    var first = style.layers.findIndex(function (l) { return l.type === 'symbol'; });
+    style.layers.splice(first < 0 ? style.layers.length : first, 0, line('drive-edge', 'route', '#1f63d6', 7, 20), line('drive-line', 'route', '#4c8dff', 4, 14), line('drive-jam', 'jam', '#d93025', 4, 14));
+    return style;
+  }
+  function openDrive() {
+    if (!LAYERS.map.getMaplibreMap) return;  /* without WebGL the usual map stays, it cannot turn */
+    var box = document.createElement('div'), start = nav.route.line[0]; box.className = 'mp-map mp-drive'; $('mm').after(box);
+    try {
+      nav.view = new maplibregl.Map({ container: box, style: driveStyle(), center: [start[1], start[0]], zoom: 16.5, bearing: bearing(start, pointAt(30)), pitch: tilt(), padding: room(box), attributionControl: { compact: true }, fadeDuration: 150 });
+    } catch (e) { box.remove(); nav.view = null; return; }
+    var mine = nav;
+    nav.box = box; nav.pins = [];
+    var arrow = document.createElement('div'); arrow.className = 'mp-me'; arrow.innerHTML = '<b></b>';
+    nav.arrow = new maplibregl.Marker({ element: arrow, rotationAlignment: 'map', pitchAlignment: 'map', subpixelPositioning: true });
+    nav.view.on('load', function () { if (nav === mine) { nav.ready = true; drawDrive(); } });
+    /* The sources stay behind the (i) after a few seconds. */
+    setTimeout(function () { var note = box.querySelector('.maplibregl-compact-show'); if (note) { note.classList.remove('maplibregl-compact-show'); note.removeAttribute('open'); } }, 6000);
+    /* A finger on the map: it stops following only when it is really moved. */
+    box.addEventListener('pointerdown', function () { mine.hold = true; });
+    ['pointerup', 'pointercancel'].forEach(function (name) { box.addEventListener(name, function () { mine.hold = false; }); });
+    nav.view.on('movestart', function (e) { if (e.originalEvent) free(); });
+    box.addEventListener('wheel', free, { passive: true });
+    nav.theme = new MutationObserver(function () { mine.view.setStyle(driveStyle()); });
+    nav.theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    document.body.classList.add('mp-turning');
+  }
+  function closeDrive() {
+    cancelAnimationFrame(nav.raf); document.body.classList.remove('mp-turning');
+    if (nav.marker) map.removeLayer(nav.marker);
+    if (nav.view) { nav.theme.disconnect(); nav.view.remove(); nav.box.remove(); }
+  }
+  /* Route, traffic and pins again, after a new route or new messages. */
+  function drawDrive() {
+    if (!nav || !nav.ready) return;
+    var source = nav.view.getSource('drive'); if (source) source.setData(driveData());
+    nav.pins.forEach(function (m) { m.remove(); }); nav.pins = [];
+    function put(p, shape, anchor) { var el = document.createElement('div'); el.className = shape.options.className; el.innerHTML = shape.options.html; el.style.width = shape.options.iconSize[0] + 'px'; el.style.height = shape.options.iconSize[1] + 'px'; nav.pins.push(new maplibregl.Marker({ element: el, anchor: anchor }).setLngLat([p.lng, p.lat]).addTo(nav.view)); }
+    nav.rest.forEach(function (p) { put(p, icon('main'), 'bottom'); });
+    (nav.route.hazards || []).forEach(function (h) { put(h, hazardIcon(h), 'center'); });
+  }
+  function free() { if (!nav || !nav.follow) return; nav.follow = false; $('navCenter').hidden = false; }
+  function tilt() { return trip.mode === 'foot' ? 0 : 40; }
+  /* Room above the position: it sits at about two thirds of the height, there is more to see ahead. */
+  function room(box) { return { top: Math.round(box.clientHeight * .4), bottom: 0, left: 0, right: 0 }; }
+  function closeness() {
+    if (trip.mode !== 'car') return trip.mode === 'foot' ? 18 : 17.4;
+    return 17.7 - Math.max(0, Math.min(2.6, (nav.speed * 3.6 - 25) / 40));
+  }
+  /* A new position arrives about once a second. In between the arrow drives on, and differences fade away instead of jumping. */
+  function aim(on, s, at, heading) {
+    var goal = { on: on, route: nav.route, t: performance.now(), v: nav.speed < .6 ? 0 : nav.speed, done: s.done, at: at, heading: heading, lead: 0, gap: [0, 0] }, was = nav.goal, base = on ? s.point : at;
+    if (was && on && was.on && was.route === nav.route && Math.abs(nav.shown - s.done) < 200) goal.lead = nav.shown - s.done;
+    else { nav.shown = null; if (was && meters(nav.spot, base) < 200) goal.gap = [nav.spot[0] - base[0], nav.spot[1] - base[1]]; }
+    nav.goal = goal;
+  }
+  function frame(t) {
+    if (!nav) return;
+    nav.raf = requestAnimationFrame(frame);
+    var g = nav.goal, step = Math.min(.1, (t - (nav.tick || t)) / 1000); nav.tick = t;
+    if (!g || g.route !== nav.route) return;
+    var age = Math.max(0, performance.now() - g.t) / 1000, run = g.v * Math.min(age, 2.5), fade = Math.exp(-age / .7), p, head = g.heading;
+    if (g.on) {
+      var done = Math.max(0, Math.min(nav.sum[nav.sum.length - 1], g.done + run + g.lead * fade));
+      if (nav.shown !== null && done < nav.shown) done = Math.max(done, nav.shown - 2 * step);  /* hardly ever backwards */
+      nav.shown = done; p = pointAt(done);
+      /* Looks a little back and ahead, so that a corner becomes a curve. */
+      var a = pointAt(Math.max(0, done - 5)), b = pointAt(done + 10); if (meters(a, b) > 1) head = bearing(a, b);
+    } else {
+      var rad = head * Math.PI / 180; p = [g.at[0] + Math.cos(rad) * run / 111320, g.at[1] + Math.sin(rad) * run / 111320 / Math.cos(g.at[0] * Math.PI / 180)];
+    }
+    p = nav.spot = [p[0] + g.gap[0] * fade, p[1] + g.gap[1] * fade];
+    /* The arrow turns at once, the map follows calmly: in a bend first the arrow moves, then the map comes along. */
+    nav.head = nav.head === undefined ? head : toward(nav.head, head, 1 - Math.exp(-step / .18));
+    nav.turn = nav.turn === undefined ? head : toward(nav.turn, nav.head, 1 - Math.exp(-step / .9));
+    nav.zoom = nav.zoom === undefined ? closeness() : nav.zoom + (closeness() - nav.zoom) * (1 - Math.exp(-step / 1.6));
+    var now = [p[0].toFixed(7), p[1].toFixed(7), nav.head.toFixed(1), nav.turn.toFixed(1), nav.zoom.toFixed(3), nav.follow, nav.hold].join();
+    if (now === nav.drawn) return;
+    nav.drawn = now;
+    if (nav.view) {
+      nav.arrow.setLngLat([p[1], p[0]]).setRotation(nav.head); if (!nav.placed) { nav.placed = true; nav.arrow.addTo(nav.view); }
+      if (nav.follow && !nav.hold) nav.view.jumpTo({ center: [p[1], p[0]], bearing: nav.turn, zoom: nav.zoom, pitch: tilt(), padding: room(nav.box) });
+      return;
+    }
+    if (!nav.marker) nav.marker = L.marker(p, { icon: L.divIcon({ className: 'mp-me', html: '<b></b>', iconSize: [34, 34] }), zIndexOffset: 2000 }).addTo(map);
+    nav.marker.setLatLng(p); nav.marker.getElement().firstChild.style.rotate = nav.head.toFixed(1) + 'deg';
+    if (nav.follow && t - (nav.panned || 0) > 1000) {
+      nav.panned = t; still = Date.now() + 1200; var z = Math.round(nav.zoom);
+      map.setView(map.unproject(map.project(p, z).subtract([0, map.getSize().y * .2]), z), z, { pan: { duration: 1, easeLinearity: 1 } });
+    }
+  }
+
+  /* --- speed limits along the route (OpenStreetMap, from Valhalla), always for the next 25 km --- */
+  function askLimits() {
+    var total = nav.sum[nav.sum.length - 1], r = nav.route, mine = nav;
+    if (trip.mode !== 'car' || !navigator.onLine || nav.asking || nav.limitsTo > total - 50 || nav.limitsTo - nav.done > 5000 || Date.now() < (nav.limitsWait || 0)) return;
+    var from = segment(nav.done), to = from + 1; while (to < r.line.length - 1 && nav.sum[to] - nav.sum[from] < 25000 && to - from < 4000) to++;
+    var start = nav.sum[from], end = nav.sum[to]; nav.asking = r;
+    getJSON(ROUTING.replace(/route$/, 'trace_attributes'), { method: 'POST', body: JSON.stringify({ shape: r.line.slice(from, to + 1).map(function (p) { return { lat: +p[0].toFixed(6), lon: +p[1].toFixed(6) }; }), costing: 'auto', shape_match: 'walk_or_snap', filters: { action: 'include', attributes: ['edge.speed_limit', 'edge.begin_shape_index', 'edge.end_shape_index', 'shape'] } }) }).then(function (d) {
+      if (nav !== mine || nav.route !== r) return;
+      var line = decode(d.shape), sum = [start], list = [];
+      for (var i = 1; i < line.length; i++) sum.push(sum[i - 1] + meters(line[i - 1], line[i]));
+      d.edges.forEach(function (e) {
+        var a = sum[e.begin_shape_index], b = sum[e.end_shape_index], max = e.speed_limit || 0, last = list[list.length - 1];
+        /* Short pieces at crossings often have no entry: there the limit before goes on. */
+        if (last && (last.max === max || (!max && b - a < 60))) last.to = b; else list.push({ from: a, to: b, max: max });
+      });
+      nav.limits = list; nav.limitsTo = end; nav.asking = null; drawSpeed(true);
+    }).catch(function () { if (nav === mine && nav.route === r) { nav.asking = null; nav.limitsWait = Date.now() + 20000; } });
+  }
+  function drawSpeed(on) {
+    var kmh = Math.round(nav.speed * 3.6), here = on && nav.limits.filter(function (l) { return nav.done >= l.from && nav.done < l.to; })[0], max = here ? here.max : 0, sign = $('navLimit');
+    $('navSpeed').hidden = trip.mode === 'foot'; $('navSpeed').firstChild.textContent = kmh; $('navSpeed').classList.toggle('fast', max > 0 && kmh > max + 3);
+    sign.hidden = !max; if (!max) return;
+    var open = max === 'unlimited'; sign.classList.toggle('open', open); sign.textContent = open ? '' : max;
+    sign.setAttribute('aria-label', open ? 'Kein Tempolimit' : 'Erlaubt sind ' + max + ' Kilometer pro Stunde');
+  }
+
   function startNav() {
     if (!navigator.geolocation) { toast('Dein Browser kann den Standort nicht bestimmen.'); return; }
     if (!routes[chosen]) return;
-    nav = { follow: true, rest: trip.stops.slice(1), speed: 0, started: false, warned: {}, said: 0 };
-    prepare(routes[chosen]); checkRoutes([nav.route]);
+    nav = { follow: true, rest: trip.stops.slice(1), speed: 0, started: false, warned: {}, said: 0, natural: voice.on, shown: null };
+    prepare(routes[chosen]); checkRoutes([nav.route]).then(drawDrive);
+    $('navCenter').hidden = true; openDrive(); nav.raf = requestAnimationFrame(frame); askLimits();
+    if (pick === 'natural' && !voice.on && !voice.busy) toast('Die natürliche Stimme ist noch nicht geladen. Tippe unten auf die Stimme, um sie zu laden.');
     document.body.classList.add('mp-nav'); $('mpNav').hidden = false; $('mpBar').hidden = false;
     $('navArrow').innerHTML = svg('locate'); $('navText').textContent = 'Einen Moment noch'; $('navDist').textContent = 'Standort wird gesucht'; $('navThen').textContent = ''; $('navLeft').textContent = time(lasts(nav.route)); $('navInfo').textContent = dist(nav.route.length);
     if (APP) APP.navigation(true);
@@ -938,8 +1096,8 @@
     if (!nav) return;
     if (APP) APP.navigation(false);
     navigator.geolocation.clearWatch(nav.watch); if (nav.lock) nav.lock.release().catch(function () {});
-    if (nav.marker) map.removeLayer(nav.marker);
-    var changed = nav.changed; nav = null; document.body.classList.remove('mp-nav'); $('mpNav').hidden = $('mpBar').hidden = $('navAhead').hidden = $('navAsk').hidden = true;
+    closeDrive();
+    var changed = nav.changed; nav = null; document.body.classList.remove('mp-nav'); $('mpNav').hidden = $('mpBar').hidden = $('navAhead').hidden = $('navAsk').hidden = $('navSpeed').hidden = $('navLimit').hidden = $('navCenter').hidden = true; closeSheet();
     if (!arrived) hush();
     if (changed) route(); else if (routes[chosen]) drawRoute(true);
   }
@@ -959,19 +1117,17 @@
     }
     var s = snap(at), on = s.away < Math.max(45, c.accuracy + 20);
     nav.speed = c.speed != null && c.speed >= 0 ? c.speed : nav.last ? nav.speed * .5 + .5 * meters(nav.last.at, at) / Math.max(1, (now - nav.last.t) / 1000) : 0;
-    nav.last = { at: at, t: now };
+    var before = nav.last ? nav.last.at : at; nav.last = { at: at, t: now };
     var line = nav.route.line, n = s.seg + 1;
     /* The arrow looks 15 m ahead, so that short pieces at corners do not turn it. */
     while (n < line.length - 1 && nav.sum[n] < s.done + 15) n++;
     var a = s.point, b = line[n] || a;
-    var heading = on ? Math.atan2((b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180), b[0] - a[0]) * 180 / Math.PI : c.heading || 0;
-    var spot = on ? s.point : at, html = '<b style="rotate:' + Math.round(heading) + 'deg"></b>';
-    if (!nav.marker) nav.marker = L.marker(spot, { icon: L.divIcon({ className: 'mp-me', html: html, iconSize: [34, 34] }), zIndexOffset: 2000 }).addTo(map);
-    else { nav.marker.setLatLng(spot); nav.marker.getElement().innerHTML = html; }
-    if (nav.follow) { still = now + 1200; map.setView(spot, Math.max(map.getZoom(), trip.mode === 'car' ? 16 : 17)); }
+    var heading = on ? Math.atan2((b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180), b[0] - a[0]) * 180 / Math.PI : c.heading != null && !isNaN(c.heading) ? c.heading : meters(before, at) > 4 ? bearing(before, at) : nav.head || 0;
+    aim(on, s, at, heading);
+    if (!on) drawSpeed(false);
     if (!on) { if (++nav.off >= 3) reroute('Neue Route wird berechnet'); return; }
     nav.off = 0; nav.seg = s.seg; nav.done = s.done; nav.heading = heading;
-    guide();
+    askLimits(); guide();
   }
   function guide() {
     var r = nav.route, total = nav.sum[nav.sum.length - 1], steps = r.steps, i = 0;
@@ -985,10 +1141,10 @@
     $('navArrow').innerHTML = arrow(next.type); $('navDist').textContent = dist(away / 1000); $('navText').textContent = see.where || see.what;
     $('navWhat').textContent = see.where ? see.what : '';
     $('navThen').innerHTML = after && next.length < .3 ? 'Danach ' + arrow(after.type) : '';
-    $('navLeft').textContent = time(left); $('navInfo').textContent = dist((total - nav.done) / 1000) + ' · Ankunft ' + clock(left);
+    $('navLeft').textContent = time(left); $('navInfo').textContent = dist((total - nav.done) / 1000) + ' · ' + clock(left);
     var status = dist(Math.ceil(away / 50) * .05) + ': ' + see.what + (see.where ? ', ' + see.where : '');
     if (APP && status !== nav.status) { nav.status = status; APP.status(status, 'Noch ' + time(left) + ', Ankunft ' + clock(left)); }
-    $('navSpeed').hidden = trip.mode === 'foot'; $('navSpeed').firstChild.textContent = Math.round(nav.speed * 3.6);
+    drawSpeed(true);
     if (total - nav.done < (trip.mode === 'car' ? 30 : 15)) { speak(THERE); stopNav(true); toast('Du hast dein Ziel erreicht.'); return; }
     /* The sentences of a step are fixed when it begins, so that the voice can prepare them. */
     var pace = prev.length * 1000 / Math.max(1, prev.time);
@@ -1013,15 +1169,21 @@
     askRoute([me].concat(rest)).then(function (found) {
       if (nav !== mine) return;
       nav.busy = false; nav.passed = 0; nav.rest = rest; trip.stops = [me].concat(rest); routes = found; chosen = 0;
-      nav.changed = true; prepare(found[0]); drawRoute(false); checkRoutes([found[0]]);
-      if (nav.last) { var s = snap(nav.last.at); nav.seg = s.seg; nav.done = s.done; guide(); }
+      nav.changed = true; prepare(found[0]); drawRoute(false); drawDrive(); checkRoutes([found[0]]).then(drawDrive);
+      if (nav.last) { var s = snap(nav.last.at); nav.seg = s.seg; nav.done = s.done; aim(s.away < 45, s, nav.last.at, nav.head || 0); askLimits(); guide(); }
     }).catch(function () { if (nav === mine) { nav.busy = false; $('navText').textContent = 'Keine neue Route gefunden. Folge der blauen Linie.'; } });
   }
   function drawMute() { $('navMute').innerHTML = svg(mute ? 'mute' : 'sound'); $('navMute').setAttribute('aria-label', mute ? 'Ansagen einschalten' : 'Ansagen ausschalten'); }
   $('navMute').onclick = function () { mute = !mute; store.set('jds-maps-mute', mute); if (mute) hush(); else { audio(); autoVoice(); } drawMute(); };
   $('navEnd').onclick = function () { stopNav(); };
-  $('navCenter').onclick = function () { if (!nav) return; nav.follow = true; this.hidden = true; if (nav.last) map.setView(nav.last.at, 17); };
-  map.on('dragstart', function () { if (nav) { nav.follow = false; $('navCenter').hidden = false; } });
+  $('navCenter').onclick = function () {
+    if (!nav) return;
+    var mine = nav; nav.follow = true; this.hidden = true; nav.panned = 0; nav.drawn = '';
+    if (!nav.view || !nav.spot) return;
+    nav.hold = true; nav.view.easeTo({ center: [nav.spot[1], nav.spot[0]], bearing: nav.turn, zoom: nav.zoom, pitch: tilt(), padding: room(nav.box), duration: 500 });
+    setTimeout(function () { mine.hold = false; }, 520);
+  };
+  map.on('dragstart', free);
 
   /* --- the panel can be pulled up and down on a phone --- */
   var grab = $('mpGrab'), pull = null;
@@ -1145,7 +1307,6 @@
     else if (d.haz) map.setView(d.haz.split(',').map(Number), 14);
     else if (d.do === 'stop') { trip.stops.splice(trip.stops.length - 1, 0, null); route(); $('stop' + (trip.stops.length - 2)).focus(); }
     else if (d.do === 'nav') startNav();
-    else if (d.do === 'voice') loadVoice();
     else if (d.do === 'shareroute') shareLink('Route nach ' + trip.stops[trip.stops.length - 1].name, '?mode=' + trip.mode + '&route=' + encodeURIComponent(trip.stops.map(function (p) { return p.lat.toFixed(5) + ',' + p.lng.toFixed(5) + ',' + p.name.replace(/;/g, ' '); }).join(';')));
     else if (d.do === 'close') { trip.stops = [null, null]; close(); }
     else if (d.do === 'swap') { trip.stops.reverse(); route(); }
