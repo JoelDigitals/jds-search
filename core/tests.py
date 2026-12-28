@@ -862,6 +862,17 @@ class SearchTests(JDSTestCase):
         done = subprocess.run([sys.executable, "-c", code], env=env, cwd=settings.BASE_DIR, capture_output=True, text=True, timeout=60)
         self.assertIn("200 public, max-age=86400, stale-while-revalidate", done.stdout, done.stderr[-1500:])
 
+    @override_settings(PASSWORD_HASHERS=["core.hashers.SteadyPBKDF2PasswordHasher"])
+    def test_login_keeps_other_devices_signed_in(self):
+        self.tom.set_password("geheim123")
+        self.tom.save()
+        self.assertTrue(self.tom.password.startswith("pbkdf2_sha256$1000000$"))
+        phone, laptop = Client(), Client()
+        phone.force_login(self.tom)
+        with patch("django.contrib.auth.hashers.PBKDF2PasswordHasher.iterations", 1_500_000):  # a newer Django
+            self.assertTrue(laptop.login(username="tom", password="geheim123"))
+        self.assertEqual(phone.get("/profile/").status_code, 200)
+
     def test_crawlers_and_scanners_are_turned_away(self):
         for agent in ("Mozilla/5.0 (compatible; GPTBot/1.4)", "ClaudeBot/1.0"):
             self.assertEqual(self.client.get("/search/?q=tee", headers={"User-Agent": agent}).status_code, 403)

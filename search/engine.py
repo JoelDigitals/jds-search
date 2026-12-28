@@ -8,9 +8,12 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from urllib.parse import urlencode
 
+from django.conf import settings
 from django.db import connections
 from django.db.models import Avg, Count, OuterRef, Subquery
 from django.db.models.functions import Left
+from django.db.models.signals import post_delete, post_save
+from django.dispatch import receiver
 from django.urls import reverse
 from django.utils import timezone
 
@@ -59,12 +62,22 @@ SEARCH_SYNONYMS = {
 def normalize_text(value):
     value = str(value or "").lower()
     value = value.replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
+    if value.isascii():
+        return value
     value = unicodedata.normalize("NFKD", value)
-    return "".join(ch for ch in value if not unicodedata.combining(ch))
+    # Looking at every different character once is much faster than at every character.
+    for char in set(value):
+        if unicodedata.combining(char):
+            value = value.replace(char, "")
+    return value
+
+
+def _tokens(normalized):
+    return [token for token in re.split(r"[^a-z0-9]+", normalized) if len(token) > 1]
 
 
 def tokenize(value):
-    return [token for token in re.split(r"[^a-z0-9]+", normalize_text(value)) if len(token) > 1]
+    return _tokens(normalize_text(value))
 
 
 STOPWORDS = {
@@ -133,12 +146,9 @@ def similar_tokens(word, tokens):
 
 def prepare_document(title, fields):
     """The part of the scoring that does not depend on the query: (title, fields, tokens)."""
-    joined = " ".join([str(title or "")] + [str(value or "") for value, _weight, _label in fields])
-    return (
-        normalize_text(title),
-        [(normalize_text(value), weight, label) for value, weight, label in fields],
-        frozenset(tokenize(joined)),
-    )
+    title = normalize_text(title)
+    fields = [(normalize_text(value), weight, label) for value, weight, label in fields]
+    return title, fields, frozenset(_tokens(" ".join([title, *(value for value, _weight, _label in fields)])))
 
 
 def score_document(title, fields, query_lower, words):
@@ -374,7 +384,7 @@ def collect_business_hits(query_lower, words, user_lat=None, user_lng=None):
 
 def web_index():
     """([(page, prepared document)], all tokens) of the local web index."""
-    return snapshot.get("web", 600, _load_web_index, stale=86400)
+    return snapshot.get("web", 3600, _load_web_index, stale=86400)
 
 
 def _load_web_index():
@@ -383,24 +393,50 @@ def _load_web_index():
         .defer("content")
         .order_by("-indexed_at")[:5000]
     )
-    pages = []
-    tokens = set()
-    for row in rows:
-        document = prepare_document(row.title, [
-            (row.description, 14, "Beschreibung"),
-            (row.text, 3, "Inhalt"),
-            (row.keywords, 16, "Schlagwörter"),
-            (row.category, 18, "Kategorie"),
-            (row.domain, 8, "Domain"),
-            (row.meta.get("site_name"), 8, "Website"),
-            (row.meta.get("address"), 8, "Adresse"),
-            (row.meta.get("author"), 6, "Autor"),
-            (" ".join(row.meta.get("questions", [])), 6, "Fragen"),
-        ])
-        tokens |= document[2]
-        row.text = (row.text or "")[:220]
-        pages.append((row, document))
-    return pages, tokens
+    pages = [_indexed(row) for row in rows]
+    return pages, set().union(*(document[2] for _row, document in pages))
+
+
+def _indexed(row):
+    """(page, prepared document)"""
+    document = prepare_document(row.title, [
+        (row.description, 14, "Beschreibung"),
+        (row.text, 3, "Inhalt"),
+        (row.keywords, 16, "Schlagwörter"),
+        (row.category, 18, "Kategorie"),
+        (row.domain, 8, "Domain"),
+        (row.meta.get("site_name"), 8, "Website"),
+        (row.meta.get("address"), 8, "Adresse"),
+        (row.meta.get("author"), 6, "Autor"),
+        (" ".join(row.meta.get("questions", [])), 6, "Fragen"),
+    ])
+    row.text = (row.text or "")[:220]
+    return row, document
+
+
+@receiver([post_save, post_delete], sender=SearchIndex, dispatch_uid="search_page_changed")
+def page_changed(sender, instance, signal, **kwargs):
+    """Puts one changed page into the index in memory. The crawler changes many in a row."""
+    if not settings.SEARCH_SNAPSHOTS:
+        return
+    if not snapshot.has("web"):
+        snapshot.clear("web")  # it may be loading right now, without this change
+        return
+    new = None
+    if signal is post_save:
+        page = SearchIndex.objects.annotate(text=Left("content", 4000)).defer("content").filter(pk=instance.pk).first()
+        new = page and _indexed(page)
+
+    def change(value):
+        pages, tokens = value
+        place = next((number for number, (row, _document) in enumerate(pages) if row.pk == instance.pk), None)
+        rest = [entry for number, entry in enumerate(pages) if number != place]
+        if new:
+            rest.insert(place or 0, new)  # new pages come first
+            tokens = tokens | new[1][2]
+        return rest, tokens
+
+    snapshot.modify("web", change)
 
 
 def collect_web_hits(query, query_lower, words, live_results=()):

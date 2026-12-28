@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 BUSINESS_KEYS = ("businesses", "vocabulary", "start")
 DEPENDENT_KEYS = {
-    "search.SearchIndex": ("web", "vocabulary", "start"),
+    "search.SearchIndex": ("vocabulary", "start"),  # and "web", see engine.page_changed
     "search.AdCampaign": ("ads",),
     "search.DomainVerification": ("console",),
     "present.BusinessProfile": BUSINESS_KEYS,
@@ -109,6 +109,20 @@ def clear(*keys):
         for key in keys or list(_entries):
             _versions[key] = _versions.get(key, 0) + 1
             _entries.pop(key, None)
+
+
+def has(key):
+    return key in _entries
+
+
+def modify(key, change):
+    """Replaces the value by change(value), for data that takes too long to load again after every change."""
+    with _lock:
+        # Whoever is loading right now may have missed the change: then the result is used only once.
+        _versions[key] = _versions.get(key, 0) + 1
+        if key in _entries:
+            expires, value = _entries[key]
+            _entries[key] = (expires, change(value))
 
 
 def _changed(sender, update_fields=None, **kwargs):

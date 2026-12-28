@@ -210,6 +210,13 @@ else:
     }
 
 AUTH_PASSWORD_VALIDATORS = []
+PASSWORD_HASHERS = [
+    "core.hashers.SteadyPBKDF2PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher",
+    "django.contrib.auth.hashers.Argon2PasswordHasher",
+    "django.contrib.auth.hashers.BCryptSHA256PasswordHasher",
+    "django.contrib.auth.hashers.ScryptPasswordHasher",
+]
 
 # Mail to other providers: by HTTPS with Resend (works everywhere) or by SMTP (Render blocks it on the free plan).
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")

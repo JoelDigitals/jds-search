@@ -48,8 +48,16 @@ class SnapshotTests(TestCase):
         self.profile.save()
         self.assertNotContains(self.client.get("/search/autocomplete/?q=rad"), "Radhaus")
         self.client.get("/search/?q=fahrrad")
-        SearchIndex.objects.all().first().delete()
-        self.assertEqual(engine.collect_hits("fahrradladen", live=False), [])
+        row = SearchIndex.objects.get()
+        with mock.patch.object(engine, "_load_web_index") as load:
+            row.title = "Pizzaladen"
+            row.save()
+            SearchIndex.objects.create(url="https://b.de/", title="Teeladen")
+            self.assertEqual([page.title for page, _document in engine.web_index()[0]], ["Teeladen", "Pizzaladen"])
+            self.assertEqual([hit["title"] for hit in engine.collect_hits("pizzaladen", live=False)], ["Pizzaladen"])
+            row.delete()
+            self.assertEqual(engine.collect_hits("pizzaladen", live=False), [])
+            load.assert_not_called()
 
     def test_map_shows_the_latest_review(self):
         for text in ("Alt", "Neueste"):
@@ -91,6 +99,16 @@ class StoreTests(SimpleTestCase):
             self.assertEqual(snapshot.get("t", 60, build), "old")
             self.assertEqual(snapshot.get("t", 60, lambda: "new"), "new")
             self.assertEqual(snapshot.get("t", 60, lambda: "newer"), "new")
+
+    def test_modified_data_is_not_loaded_again(self):
+        with override_settings(SEARCH_SNAPSHOTS=True):
+            self.addCleanup(snapshot.clear, "m")
+            snapshot.get("m", 60, lambda: [1])
+            snapshot.modify("m", lambda value: value + [2])
+            self.assertEqual(snapshot.get("m", 60, lambda: "loaded"), [1, 2])
+
+    def test_accents_are_removed(self):
+        self.assertEqual(engine.normalize_text("Crème BRÛLÉE Größe Żółw ﬁt 東京 a\u0301"), "creme brulee groesse zołw fit 東京 a")
 
     def test_a_search_does_not_wait_for_a_loader_that_hangs(self):
         with override_settings(SEARCH_SNAPSHOTS=True), mock.patch.object(snapshot, "LOCK_WAIT", 0.05):
