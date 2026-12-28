@@ -1,0 +1,51 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>Kontaktformular</h1><p class="dev-lead">{{ text }}</p><div class="dev-text">
+<h2>Vorbereitung</h2><p>Lege in der <a href="{% url 'developer' %}">Konsole</a> einen Schlüssel an, der nur „Mails in deinem Namen senden“ darf, und speichere ihn als <code>JDS_KEY</code>. In <code>MY_ADDRESS</code> kommt deine eigene JDS-Adresse, zum Beispiel <code>mia@jds-search.de</code>. Mails an JDS-Adressen kommen immer an.</p>
+<h2>Vollständiges Beispiel mit Flask</h2><pre>pip install flask requests</pre>
+<pre>import os
+
+import requests
+from flask import Flask, request
+
+JDS = "{{ site_url }}"{% filter force_escape %}{% verbatim %}
+app = Flask(__name__)
+
+FORM = """<!DOCTYPE html><html lang="de"><meta charset="UTF-8"><title>Kontakt</title>
+<form method="post">
+  <p><label>Deine Mailadresse <input type="email" name="email" required></label></p>
+  <p><label>Nachricht <textarea name="text" maxlength="5000" required></textarea></label></p>
+  <p hidden><label>Bitte leer lassen <input name="website"></label></p>
+  <button>Senden</button>
+</form></html>"""
+
+
+@app.get("/kontakt")
+def form():
+    return FORM
+
+
+@app.post("/kontakt")
+def send():
+    if request.form.get("website"):
+        return "Danke für deine Nachricht."  # Nur Bots füllen das unsichtbare Feld aus.
+    email = request.form.get("email", "").strip()[:200]
+    text = request.form.get("text", "").strip()[:5000]
+    if "@" not in email or not text:
+        return "Bitte fülle beide Felder aus.", 400
+    try:
+        answer = requests.post(
+            f"{JDS}/api/v1/mail/send/",
+            headers={"Authorization": f"Bearer {os.environ['JDS_KEY']}"},
+            json={
+                "to": os.environ["MY_ADDRESS"],
+                "subject": "Nachricht über das Kontaktformular",
+                "body": f"Von: {email}\n\n{text}",
+            },
+            timeout=15,
+        )
+        answer.raise_for_status()
+    except requests.RequestException:
+        return "Das hat nicht geklappt. Bitte versuche es später noch einmal.", 502
+    return "Danke für deine Nachricht."{% endverbatim %}{% endfilter %}</pre>
+<h2>Worauf es ankommt</h2><ul><li>Der Empfänger steht fest im Programm. Käme er aus dem Formular, könnte jeder über dein Konto Mails verschicken.</li><li>Die Adresse des Besuchers steht im Text, denn Absender ist immer deine JDS-Adresse. Zum Antworten kopierst du sie heraus.</li><li>Mehr als 100 Nachrichten pro Stunde nimmt die API mit einem Schlüssel nicht an.</li><li>Erwähne das Formular in deiner Datenschutzerklärung.</li></ul>
+</div>{% endblock %}

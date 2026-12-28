@@ -1,0 +1,27 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>Nächste Termine anzeigen</h1><p class="dev-lead">{{ text }}</p><div class="dev-text">
+<h2>Das Programm</h2><p>Dein Schlüssel braucht für den Kalender das Recht „Lesen“. Es holt die Termine der nächsten 7 Tage, auch die aus Serien. Speichere es als <code>termine.py</code>:</p>
+<pre>import os
+from datetime import date, datetime, timedelta
+
+import requests
+{% filter force_escape %}{% verbatim %}
+today = date.today()
+answer = requests.get({% endverbatim %}
+    "{{ site_url }}/api/v1/calendar/events/",{% verbatim %}
+    headers={"Authorization": f"Bearer {os.environ['JDS_KEY']}"},
+    params={"from": today, "to": today + timedelta(days=7)},
+    timeout=10,
+)
+answer.raise_for_status()
+
+for event in answer.json()["events"]:
+    start = datetime.fromisoformat(event["start_time"])
+    when = f"{start:%d.%m.%Y}  ganztägig" if event["all_day"] else f"{start:%d.%m.%Y  %H:%M}"
+    place = f" ({event['location']})" if event["location"] else ""
+    print(f"{when}  {event['title']}{place}"){% endverbatim %}{% endfilter %}</pre>
+<h2>Regelmäßig ausführen</h2><p>Unter Linux zeigt dir <code>cron</code> die Liste jeden Morgen um 7 Uhr. Die Zeile legst du mit <code>crontab -e</code> an:</p>
+<pre>0 7 * * * JDS_KEY=jds_DEIN_SCHLUESSEL python3 /home/mia/termine.py &gt; /home/mia/termine.txt</pre>
+<p>Unter Windows nimmst du dafür die Aufgabenplanung.</p>
+<h2>Längere Zeiträume</h2><p>Zwischen <code>from</code> und <code>to</code> dürfen bis zu 400 Tage liegen. Der Tag in <code>to</code> gehört nicht mehr dazu.</p>
+</div>{% endblock %}

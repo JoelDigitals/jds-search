@@ -1,0 +1,37 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>Anlegen, ändern, löschen</h1><p class="dev-lead">{{ text }}</p><div class="dev-text">
+<h2>Die vier Methoden</h2><dl class="dev-list"><div><dt><code>GET</code></dt><dd>Liest Daten und ändert nichts.</dd></div>
+<div><dt><code>POST</code></dt><dd>Legt etwas an oder sendet eine Mail. Ein neuer Eintrag kommt mit Status <code>201</code> und seiner <code>id</code> zurück.</dd></div>
+<div><dt><code>PATCH</code></dt><dd>Ändert nur die Felder, die du sendest. Alles andere bleibt.</dd></div>
+<div><dt><code>DELETE</code></dt><dd>Entfernt einen Eintrag.</dd></div></dl>
+<h2>Angaben senden</h2><p>Angaben kommen als JSON-Objekt in den Inhalt des Aufrufs, mit dem Header <code>Content-Type: application/json</code>. Ja/Nein-Werte sind <code>true</code> und <code>false</code> ohne Anführungszeichen.</p>
+<h2>Ein Durchlauf</h2><p>Dein Schlüssel braucht für Notizen das Recht „Lesen und ändern“. Dieses Programm legt eine Notiz an, ändert sie und löscht sie wieder:</p>
+<pre>import os
+
+import requests
+
+NOTES = "{{ site_url }}/api/v1/notes/"{% filter force_escape %}{% verbatim %}
+jds = requests.Session()
+jds.headers["Authorization"] = f"Bearer {os.environ['JDS_KEY']}"
+
+
+def call(method, url, **data):
+    answer = jds.request(method, url, json=data or None, timeout=10)
+    if not answer.ok:
+        raise SystemExit(f"{answer.status_code}: {answer.json()['error']}")
+    return answer.json()
+
+
+note = call("POST", NOTES, title="Einkauf", content="Milch")
+print("Angelegt:", note["id"])
+
+address = f"{NOTES}{note['id']}/"
+print("Geändert:", call("PATCH", address, content="Milch, Brot")["content"])
+print("Gelöscht:", call("DELETE", address)["status"]){% endverbatim %}{% endfilter %}</pre>
+<h2>Wenn etwas nicht stimmt</h2><p>Bei Status <code>400</code> steht in <code>error</code>, welches Feld falsch ist. Es wird dann nichts gespeichert. Auch ein falsch geschriebener Feldname wird gemeldet:</p>
+<pre>{"error": "Unbekannte Angabe: titel. Möglich sind: title, content, color, is_pinned, is_archived"}</pre>
+<h2>Was sich zurückholen lässt</h2><dl class="dev-list"><div><dt>Mails</dt><dd>Landen im Papierkorb. Hol sie mit <code>PATCH</code> und <code>"folder": "inbox"</code> zurück.</dd></div>
+<div><dt>Termine und Notizen</dt><dd>Sind sofort endgültig gelöscht.</dd></div>
+<div><dt>Produkte</dt><dd>Verschwinden aus dem Marktplatz und lassen sich über die API nicht zurückholen.</dd></div></dl>
+<h2>Nicht doppelt anlegen</h2><p>Bricht die Verbindung bei <code>POST</code> ab, weißt du nicht, ob der Eintrag angekommen ist. Sieh mit <code>GET</code> nach, bevor du es noch einmal versuchst. <code>PATCH</code> und <code>DELETE</code> kannst du gefahrlos wiederholen; ein zweites Löschen antwortet höchstens mit <code>404</code>.</p>
+</div>{% endblock %}

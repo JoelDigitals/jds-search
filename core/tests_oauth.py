@@ -147,3 +147,23 @@ class OAuthTests(TestCase):
     def test_metadata(self):
         data = self.client.get("/.well-known/oauth-authorization-server").json()
         self.assertTrue(data["token_endpoint"].endswith("/oauth/token/"))
+
+    def test_tokens_as_documented(self):
+        app, secret = self.make_app()
+        token = self.exchange(app, secret, self.code(self.allow(self.start(app)))["code"][0]).json()
+        self.assertEqual(set(token), {"access_token", "expires_in", "token_type", "scope", "refresh_token"})
+        self.assertEqual(token["expires_in"], 3600)
+        basic = {"authorization": "Basic " + base64.b64encode(f"{app.client_id}:{secret}".encode()).decode()}
+
+        def renew(value):
+            return self.client.post(
+                "/oauth/token/", {"grant_type": "refresh_token", "refresh_token": value}, headers=basic)
+
+        new = renew(token["refresh_token"])
+        self.assertEqual(new.status_code, 200)
+        self.assertNotEqual(new.json()["refresh_token"], token["refresh_token"])
+        self.assertEqual(renew(token["refresh_token"]).status_code, 400)
+        new = new.json()
+        self.client.post("/oauth/revoke/", {"token": new["refresh_token"]}, headers=basic)
+        auth = {"authorization": f"Bearer {new['access_token']}"}
+        self.assertEqual(self.client.get("/oauth/userinfo/", headers=auth).status_code, 401)

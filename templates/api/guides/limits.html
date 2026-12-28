@@ -1,0 +1,15 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>Limits und Fehler</h1><p class="dev-lead">{{ text }}</p><div class="dev-text">
+<h2>Limits</h2><p>Mit Schlüssel sind {{ limit }} möglich. Lesen und Schreiben an derselben Adresse zählen zusammen, ebenso alle Einträge mit eigener Nummer: 100 verschiedene Mails zu lesen, verbraucht das Limit. Danach antwortet JDS mit <code>429</code>, bis die Stunde vorbei ist. Speichere Antworten zwischen, statt dieselben Daten ständig neu abzurufen.</p>
+<h2>Fehler</h2><p>Fehler kommen als JSON mit einer Erklärung in <code>error</code>:</p>
+<pre>{"error": "Ungültiger API-Key"}</pre>
+<dl class="dev-list"><div><dt><code>400</code></dt><dd>Eine Angabe fehlt oder ist ungültig.</dd></div>
+<div><dt><code>401</code></dt><dd>Der Header <code>Authorization</code> fehlt oder beginnt nicht mit <code>Bearer</code>.</dd></div>
+<div><dt><code>403</code></dt><dd>Der Schlüssel ist falsch oder widerrufen, oder ihm fehlt ein Recht. Welches, steht dann in <code>right</code>.</dd></div>
+<div><dt><code>404</code></dt><dd>Den Eintrag gibt es nicht, oder er gehört dir nicht.</dd></div>
+<div><dt><code>405</code></dt><dd>Falsche Methode, zum Beispiel GET statt POST.</dd></div>
+<div><dt><code>409</code></dt><dd>Der Eintrag lässt sich so nicht ändern, zum Beispiel eine Terminserie.</dd></div>
+<div><dt><code>429</code></dt><dd>Das Limit ist erreicht. Warte, bevor du es wieder versuchst.</dd></div>
+<div><dt><code>502</code></dt><dd>Eine Mail konnte nicht zugestellt werden.</dd></div></dl>
+<h2>Aufrufe aus dem Browser</h2><p>Rufe die REST API von deinem Server aus auf. Browser blockieren Aufrufe von fremden Websites, und dein Schlüssel wäre dort für alle sichtbar. Nur die Adressen von <a href="{% url 'api_page' 'anmelden' %}">Mit JDS anmelden</a> sind auch für Browser gedacht.</p>
+</div>{% endblock %}

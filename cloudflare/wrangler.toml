@@ -9,6 +9,7 @@
 #   2. Strato: bei der Subdomain einen CNAME auf <projekt>.pages.dev setzen
 # Die Reihenfolge ist wichtig, sonst zeigt Cloudflare Fehler 522. jds-search.de selbst zeigt weiter direkt auf Render:
 # Ohne Cloudflare-Nameserver erlaubt Cloudflare nur Subdomains.
+# Kostenlos sind 100.000 Worker-Aufrufe am Tag. Was in seite/_routes.json unter exclude steht, zählt nicht mit.
 name = "jds-search"
 pages_build_output_dir = "./seite"
 compatibility_date = "2026-06-01"

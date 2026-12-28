@@ -1,0 +1,16 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>Cloud-Upload</h1><p class="dev-lead">{{ text }}</p><div class="dev-text">
+<h2>Datei hochladen</h2><p>Sende die Datei als Formularfeld <code>file</code>.</p>
+<pre>curl "https://ppkinjwiewiynqgofdcz.supabase.co/functions/v1/upload" \
+  -H "Authorization: Bearer YOUR_JDS_KEY" \
+  -F "file=@./meine-datei.pdf"</pre>
+<h2>Antwort</h2><p>Mit <code>view_url</code> wird die Datei angezeigt, mit <code>download_url</code> heruntergeladen.</p>
+<pre>{
+  "success": true,
+  "file": {
+    "name": "meine-datei.pdf",
+    "size": 1234567,
+    "view_url": "https://.../file-access?token=...",
+    "download_url": "https://.../file-access?token=..."
+  }
+}</pre></div>{% endblock %}

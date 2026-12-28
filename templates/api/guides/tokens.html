@@ -1,0 +1,23 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>Tokens erneuern und widerrufen</h1><p class="dev-lead">{{ text }}</p><div class="dev-text">
+<h2>Was du bekommst</h2><p>Beim Einlösen des Codes antwortet JDS so:</p>
+<pre>{
+  "access_token": "...",
+  "expires_in": 3600,
+  "token_type": "Bearer",
+  "scope": "profile email",
+  "refresh_token": "..."
+}</pre>
+<p>Willst du Besucher nur einmal erkennen, brauchst du nach dem Abruf des Profils beide Tokens nicht mehr. Speichere sie dann auch nicht.</p>
+<h2>Token erneuern</h2><p>Das <code>access_token</code> gilt eine Stunde. Mit dem <code>refresh_token</code> holst du bis zu 30 Tage lang ein neues, ohne den Besucher zu fragen:</p>
+<pre>curl {{ oauth.token_endpoint }} \
+  -u "CLIENT_ID:CLIENT_SECRET" \
+  -d grant_type=refresh_token \
+  -d refresh_token=REFRESH_TOKEN</pre>
+<p>Die Antwort enthält auch ein neues <code>refresh_token</code>. Speichere es, das alte gilt nicht mehr. Apps ohne Secret senden statt <code>-u</code> das Feld <code>client_id</code>.</p>
+<h2>Token widerrufen</h2><p>Trennt jemand bei dir sein JDS-Konto, gib den Zugang zurück:</p>
+<pre>curl {{ oauth.revocation_endpoint }} \
+  -u "CLIENT_ID:CLIENT_SECRET" \
+  -d token=REFRESH_TOKEN</pre>
+<h2>Wenn der Besucher den Zugriff entzieht</h2><p>Jeder kann in den Sicherheitseinstellungen seines JDS-Kontos verbundene Websites entfernen. Danach antwortet <code>userinfo</code> mit <code>401</code> und das Erneuern schlägt fehl. Lösche dann die Tokens und biete die Anmeldung neu an.</p>
+</div>{% endblock %}

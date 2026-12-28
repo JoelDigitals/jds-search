@@ -12,11 +12,12 @@ RATE_LIMIT = 100
 
 
 def api_auth(require_key=True):
+    """require_key can also be a function of the request, for addresses that are open for reading only."""
     def decorator(view_func):
         @wraps(view_func)
         @csrf_exempt
         def wrapper(request, *args, **kwargs):
-            if require_key:
+            if require_key(request) if callable(require_key) else require_key:
                 auth = request.headers.get("Authorization", "")
                 if not auth.startswith("Bearer "):
                     return JsonResponse({"error": "API-Key erforderlich. Header: Authorization: Bearer jds_..."}, status=401)
@@ -29,7 +30,8 @@ def api_auth(require_key=True):
                 except APIKey.DoesNotExist:
                     return JsonResponse({"error": "Ungültiger API-Key"}, status=403)
 
-                endpoint = request.path
+                # The pattern, not the path: otherwise every note and every mail would have a limit of its own.
+                endpoint = f"/{request.resolver_match.route}"[:200]
                 rl, _ = APIRateLimit.objects.get_or_create(api_key=api_key, endpoint=endpoint)
                 if rl.window_start < timezone.now() - timedelta(hours=1):
                     rl.count = 0

@@ -1,0 +1,9 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>Insights</h1><p class="dev-lead">Sieh, wie viele Besucher deine Website hat und woher sie kommen, ohne Cookies.</p><div class="dev-text">
+<h2>Einbauen</h2><p>Leg deine Website in <a href="{% url 'insights_home' %}">Insights</a> an und füge das Script mit ihrem Schlüssel auf jeder Seite in den <code>&lt;head&gt;</code> ein:</p>
+<pre>&lt;script defer src="{{ site_url }}/static/js/insights.js" data-site="DEIN_SCHLUESSEL"&gt;&lt;/script&gt;</pre>
+<p>Der Schlüssel darf öffentlich sein, er kann nur Aufrufe melden. Seitenwechsel in Single-Page-Apps werden von selbst erkannt.</p>
+<h2>Eigene Ereignisse</h2><p>Klicks auf fremde Websites, Telefonnummern und Mailadressen zählt das Script von allein. Alles andere meldest du so:</p>
+<pre>jdsInsights('Newsletter bestellt');</pre>
+<h2>Was nicht gezählt wird</h2><p>Besucher, deren Browser „Do Not Track“ oder „Global Privacy Control“ sendet, und automatisch gesteuerte Browser.</p>
+</div>{% endblock %}

@@ -8,7 +8,7 @@
 <script src="{% static 'js/jds.js' %}" defer></script>
 {% if google_site_verification %}<meta name="google-site-verification" content="{{ google_site_verification }}">{% endif %}
 {% if indexable %}<link rel="canonical" href="{{ canonical_url }}">{% else %}<meta name="robots" content="noindex">{% endif %}
-<meta property="og:type" content="website"><meta property="og:site_name" content="JDS Search"><meta property="og:locale" content="de_DE"><meta property="og:url" content="{{ canonical_url }}"><meta property="og:image" content="{% block og_image %}{{ site_url }}{% static 'icon-512.png' %}{% endblock %}">
+<meta property="og:type" content="website"><meta property="og:site_name" content="JDS Search"><meta property="og:locale" content="de_DE"><meta property="og:url" content="{{ canonical_url }}"><meta property="og:image" content="{% block og_image %}{{ og_icon }}{% endblock %}">
 {{ schema }}
 {% if insights_key %}<script defer src="{% static 'js/insights.js' %}" data-site="{{ insights_key }}"></script>{% endif %}
 {% block extra_head %}{% endblock %}
@@ -43,6 +43,7 @@
 <a href="{% url 'insights_home' %}" class="ios-app-item"><svg class="ic"><use href="#i-chart"/></svg>Insights</a>
 <a href="{% url 'console_home' %}" class="ios-app-item"><svg class="ic"><use href="#i-globe"/></svg>Console</a>
 <a href="{% url 'ads_home' %}" class="ios-app-item"><svg class="ic"><use href="#i-ads"/></svg>Ads</a>
+<a href="{% url 'api_docs' %}" class="ios-app-item"><svg class="ic"><use href="#i-code"/></svg>Developers</a>
 <button type="button" class="ios-app-item app-install" data-install hidden><svg class="ic"><use href="#i-plus"/></svg>{{ web_app.name }} installieren</button>
 <div class="drop-legal"><a href="{% url 'imprint' %}">Impressum</a><a href="{% url 'privacy' %}">Datenschutz</a><a href="{% url 'terms' %}">Nutzungsbedingungen</a></div>
 </div></div>

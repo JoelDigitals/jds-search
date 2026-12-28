@@ -1,4 +1,5 @@
 from django.urls import path
+from django.views.generic import RedirectView
 from . import app_views, auth_views, settings_views, views
 
 urlpatterns = [
@@ -28,4 +29,5 @@ urlpatterns = [
     path("profile/delete/", settings_views.account_delete, name="account_delete"),
     path("profile/<slug:section>/", settings_views.settings_view, name="settings"),
     path("developer/", views.developer_view, name="developer"),
+    path("developers/", RedirectView.as_view(pattern_name="api_docs")),
 ]

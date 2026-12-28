@@ -1,0 +1,9 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>Erste Schritte</h1><p class="dev-lead">{{ text }}</p><div class="dev-text">
+<h2>1. Ohne Schlüssel testen</h2><p>Suche und Marktplatz sind offen. Öffne diese Adresse im Browser, du bekommst JSON zurück:</p>
+<pre>{{ site_url }}/api/v1/search/?q=kaffee</pre>
+<h2>2. Schlüssel anlegen</h2><p>Für Mail, Kalender und Profil muss JDS wissen, wer du bist. Lege in der <a href="{% url 'developer' %}">Konsole</a> einen API-Schlüssel an, wähle, was er darf, und speichere ihn als Umgebungsvariable <code>JDS_KEY</code>. Er wird nur einmal angezeigt.</p>
+<h2>3. Eigenes Profil abrufen</h2><p>Kommt dein Benutzername zurück, funktioniert der Schlüssel.</p>
+{% include "api/_samples.html" with samples=first.samples %}
+<h2>Wie es weitergeht</h2><ul><li><a href="{% url 'api_page' 'suche' %}">Suche</a>, <a href="{% url 'api_page' 'mail' %}">Mail</a>, <a href="{% url 'api_page' 'kalender' %}">Kalender</a>, <a href="{% url 'api_page' 'notizen' %}">Notizen</a> und <a href="{% url 'api_page' 'marktplatz' %}">Marktplatz</a> im Detail, jeweils zum Ausprobieren</li><li><a href="{% url 'api_page' 'schreiben' %}">Anlegen, ändern, löschen</a> mit POST, PATCH und DELETE</li><li><a href="{% url 'api_page' 'anmelden' %}">Mit JDS anmelden</a> in deine Website einbauen</li></ul>
+</div>{% endblock %}

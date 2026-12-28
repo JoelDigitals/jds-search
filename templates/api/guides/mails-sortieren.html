@@ -1,0 +1,39 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>Mails sortieren</h1><p class="dev-lead">{{ text }}</p><div class="dev-text">
+<h2>Das Programm</h2><p>Zum Testen genügt für Mail das Recht „Lesen“, zum Verschieben braucht dein Schlüssel „Lesen, markieren und verschieben“. Es sieht sich ungelesene Mails im Posteingang an. Passt der Absender oder steht im Text etwas vom Abbestellen, legt es die Mail ins Archiv. Speichere es als <code>sortieren.py</code>:</p>
+<pre>import os
+
+import requests
+
+JDS = "{{ site_url }}/api/v1/mail"{% filter force_escape %}{% verbatim %}
+SENDERS = ("newsletter@", "noreply@")
+WORDS = ("newsletter abbestellen", "unsubscribe")
+DRY_RUN = True  # Zeigt nur an, was passieren würde.
+
+jds = requests.Session()
+jds.headers["Authorization"] = f"Bearer {os.environ['JDS_KEY']}"
+
+
+def call(method, path, **options):
+    answer = jds.request(method, JDS + path, timeout=10, **options)
+    answer.raise_for_status()
+    return answer.json()
+
+
+def is_newsletter(mail):
+    if mail["sender"].lower().startswith(SENDERS):
+        return True
+    text = call("GET", f"/messages/{mail['id']}/")["body"].lower()
+    return any(word in text for word in WORDS)
+
+
+inbox = call("GET", "/inbox/", params={"unread": "true"})
+for mail in inbox["messages"][:40]:
+    if is_newsletter(mail):
+        print("Archiv:", mail["subject"])
+        if not DRY_RUN:
+            call("PATCH", f"/messages/{mail['id']}/", json={"folder": "archive"}){% endverbatim %}{% endfilter %}</pre>
+<h2>Erst testen, dann scharf schalten</h2><p>Mit <code>DRY_RUN = True</code> ändert das Programm nichts und zeigt nur, welche Mails es verschieben würde. Stimmt die Liste, stell den Wert auf <code>False</code>.</p>
+<h2>Warum höchstens 40 Mails</h2><p>Lesen und Verschieben laufen über dieselbe Adresse und zählen zusammen. 40 Mails brauchen bis zu 80 Aufrufe und bleiben damit unter dem Limit von 100 pro Stunde. Lass das Programm deshalb höchstens einmal pro Stunde laufen.</p>
+<h2>Etwas falsch einsortiert</h2><p>Die Mails liegen im Archiv und sind nicht gelöscht. In JDS Mail holst du sie mit einem Klick zurück.</p>
+</div>{% endblock %}

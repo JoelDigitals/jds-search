@@ -3,7 +3,7 @@
   'use strict';
   var input = document.getElementById('serpInput'), box = document.getElementById('serpAC'), form = document.getElementById('serpForm');
   if (!input || !box || !form) return;
-  var items = [], at = -1, timer, typed = '', NS = 'http://www.w3.org/2000/svg';
+  var known = {}, items = [], at = -1, timer, typed = '', NS = 'http://www.w3.org/2000/svg';
   var clear = document.getElementById('serpClear'), mic = document.getElementById('serpMic'), Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
 
   function hide() { box.style.display = 'none'; form.parentNode.classList.remove('open'); at = -1; }
@@ -28,12 +28,14 @@
   function load() {
     var q = input.value.trim();
     if (q.length === 1) return hide();
-    fetch('/search/autocomplete/?q=' + encodeURIComponent(q)).then(function (r) { return r.json(); }).then(function (d) {
+    /* Every text is asked for only once per page. */
+    var key = '=' + q, answer = known[key] = known[key] || fetch('/search/autocomplete/?q=' + encodeURIComponent(q)).then(function (r) { return r.json(); });
+    answer.then(function (d) {
       if (input.value.trim() !== q || document.activeElement !== input) return;
       typed = input.value; items = d.items || []; draw();
-    }).catch(hide);
+    }).catch(function () { delete known[key]; hide(); });
   }
-  input.addEventListener('input', function () { clear.hidden = !input.value; clearTimeout(timer); timer = setTimeout(load, 140); });
+  input.addEventListener('input', function () { clear.hidden = !input.value; clearTimeout(timer); timer = setTimeout(load, 220); });
   input.addEventListener('click', function () { if (box.style.display !== 'block') load(); });
   input.addEventListener('blur', hide);
   input.addEventListener('keydown', function (e) {

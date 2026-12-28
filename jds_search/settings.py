@@ -133,6 +133,11 @@ AUTH_HOST = "" if DEBUG else (
 SUBDOMAIN_LINKS = set() if DEBUG else {
     name.strip().lower() for name in os.environ.get("SUBDOMAIN_LINKS", "*").split(",") if name.strip()}
 
+# Services that live on the main domain instead, names like "search,news". Only subdomains go through the Cloudflare
+# worker, and its free plan ends at 100,000 requests a day.
+MAIN_SERVICES = set() if DEBUG else {
+    name.strip().lower() for name in os.environ.get("MAIN_SERVICES", "search").split(",") if name.strip()}
+
 # The Cloudflare worker (cloudflare/seite/_worker.js) proves with this key that it names the real host and visitor.
 JDS_PROXY_KEY = os.environ.get("JDS_PROXY_KEY", "").strip()
 
@@ -259,6 +264,8 @@ STATIC_VERSION = os.environ.get("RENDER_GIT_COMMIT", "")[:8]
 if os.environ.get("RENDER"):
     # Render sets this header itself, so visitors cannot forge it.
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    # One address for all subdomains: past the Cloudflare worker, and browsers load every file only once.
+    STATIC_URL = f"https://{BASE_DOMAIN}/static/"
     WHITENOISE_AUTOREFRESH = False
     WHITENOISE_USE_FINDERS = True
     WHITENOISE_MAX_AGE = 86400 if STATIC_VERSION else 60

@@ -432,7 +432,7 @@
     function walk(i, step) { var from = i, sum = 0; while (r.line[i + step] && sum < 30) { sum += meters(r.line[i], r.line[i + step]); i += step; } return i === from ? null : step < 0 ? bearing(r.line[i], r.line[from]) : bearing(r.line[from], r.line[i]); }
     r.steps.forEach(function (s, i) {
       if (s.type !== 26) return;
-      var out = r.steps[i + 1] && r.steps[i + 1].type === 27 ? r.steps[i + 1] : null, a = walk(s.at, -1), b = walk(out ? out.at : s.end, 1);
+      var out = r.steps[i + 1] && r.steps[i + 1].type === 27 ? r.steps[i + 1] : null, a = walk(s.at, -1), b = walk(out ? out.at : s.out || s.end, 1);
       if (a === null || b === null) return;
       var first = r.line[s.at + 1] ? toward(0, bearing(r.line[s.at], r.line[s.at + 1]) - a, 1) : 0;
       s.ring = { turn: Math.round(toward(0, b - a, 1)), left: first < -20 && !rightHand(r.line[s.at]), count: s.count || 1 }; if (out) out.ring = s.ring;
@@ -573,10 +573,10 @@
     return lanes.length + (lanes.length === 1 ? ' Spur' : ' Spuren') + ', nimm von links gezählt Spur ' + use.join(' oder ');
   }
   function arrow(s) {
-    if (s.ring) return ringArrow(s.ring);
+    if (s.ring || s.type === 26) return ringArrow(s.ring || { turn: { 1: 90, 2: 0 }[s.count || 1] === undefined ? -90 : { 1: 90, 2: 0 }[s.count || 1], count: s.count || 1 });
     var type = s.type;
     var right = { 9: 1, 10: 2, 11: 3, 12: 4, 18: 1, 20: 1, 23: 1, 37: 1 }[type], left = { 16: 1, 15: 2, 14: 3, 13: 4, 19: 1, 21: 1, 24: 1, 38: 1 }[type];
-    var path = type >= 4 && type <= 6 ? 'M6 21V4h12l-3 4.500 3 4.500H6' : type === 26 ? 'M12 21v-5M12 16a5 5 0 110-10 5 5 0 014.500 7M20 11.500L16.300 13.200 14.600 9.500' : type === 28 ? 'M4 14h16l-2.500 5h-11zM8 14V8h8v6M12 8V4' :
+    var path = type >= 4 && type <= 6 ? 'M6 21V4h12l-3 4.500 3 4.500H6' : type === 28 ? 'M4 14h16l-2.500 5h-11zM8 14V8h8v6M12 8V4' :
       ['M12 21V4M6 10l6-6 6 6', 'M7 21v-6l9-9M9 5h8v8', 'M6 21v-8a3 3 0 013-3h11M15 5l5 5-5 5', 'M6 21V6l11 11M17 9v8H9', 'M17 21V9a5 5 0 00-10 0v9M3 14l4 4 4-4'][right || left || 0];
     return '<svg class="turn" viewBox="0 0 24 24"' + (left ? ' style="scale:-1 1"' : '') + '><path d="' + path + '"/></svg>';
   }
@@ -690,7 +690,7 @@
   function clip(text) {
     if (!voice.clips[text]) voice.clips[text] = new Promise(function (done, fail) {
       if (!voice.worker) {
-        voice.worker = new Worker(document.querySelector('[data-voice]').dataset.voice);
+        voice.worker = new Worker(new URL(document.querySelector('[data-voice]').dataset.voice, location.href).href.replace(/^https?:\/\/[^/]+/, location.origin));
         voice.worker.onmessage = function (e) {
           var d = e.data, w = voice.waiting[d.id];
           if (d.progress !== undefined) { voice.progress = d.progress; if (voice.busy) drawVoice(); return; }
@@ -1013,7 +1013,7 @@
       var s = steps[i], from = nav.sum[s.at];
       if (list.length && from - before > 120) break;
       if (s.type < 9 || [17, 22, 23, 24, 25, 27, 28, 29, 37, 38].indexOf(s.type) >= 0) { if (s.type !== 27) before = from; continue; }
-      var out = s.type === 26 && steps[i + 1] && steps[i + 1].type === 27 ? steps[i + 1] : null, to = nav.sum[out ? out.at : s.type === 26 ? s.end : s.at];
+      var out = s.type === 26 && steps[i + 1] && steps[i + 1].type === 27 ? steps[i + 1] : null, to = nav.sum[out ? out.at : s.type === 26 ? s.out || s.end : s.at];
       var wide = s.type >= 18 && s.type !== 26 ? 2.5 : 1, next = steps[i + (out ? 2 : 1)], gap = next ? nav.sum[next.at] - to : total - to;
       var a = Math.max(before, from - 24 * wide), b = Math.min(total, to + Math.min(30 * wide, Math.max(8, gap * .6)));
       var line = [pointAt(a)].concat(nav.route.line.slice(segment(a) + 1, segment(b) + 1), [pointAt(b)]).map(function (p) { return [p[1], p[0]]; });

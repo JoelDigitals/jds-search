@@ -1,0 +1,11 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>News melden</h1><p class="dev-lead">{{ text }}</p><div class="dev-text">
+<h2>1. Website bestätigen</h2><p>Bestätige deine Domain in der <a href="{% url 'console_home' %}">Search Console</a>. Von anderen Websites nimmt JDS keine Artikel an.</p>
+<h2>2. Script einbauen</h2><p>Füge es auf jeder Artikelseite ein. Es meldet JDS die Adresse, sobald jemand den Artikel öffnet:</p>
+<pre>&lt;script defer src="{{ site_url }}/static/js/news.js"&gt;&lt;/script&gt;</pre>
+<h2>3. Artikel kennzeichnen</h2><p>Das Script meldet nur Seiten, die sich als Artikel zu erkennen geben. Eine dieser Angaben genügt:</p>
+<pre>&lt;meta property="og:type" content="article"&gt;
+&lt;meta property="article:published_time" content="2026-12-28T09:00:00+01:00"&gt;</pre>
+<p>Auch strukturierte Daten vom Typ <code>NewsArticle</code>, <code>Article</code> oder <code>BlogPosting</code> werden erkannt.</p>
+<h2>Limits</h2><p>JDS nimmt bis zu 60 Artikel pro Stunde und Website an und liest dieselbe Adresse höchstens alle 6 Stunden neu ein.</p>
+</div>{% endblock %}

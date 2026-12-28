@@ -124,7 +124,7 @@
       root.querySelector('[data-live-now]').textContent = live.now;
       root.querySelector('.in-live i').className = live.now ? 'on' : '';
     }).catch(function () {});
-  }, 15000);
+  }, 60000);
 
   table(); draw();
   var width = box.clientWidth;

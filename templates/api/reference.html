@@ -1,0 +1,18 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>{{ name }}</h1><p class="dev-lead">{{ text }}</p>
+{% if endpoints|length > 1 %}<nav class="dev-index" aria-label="Endpunkte">{% for item in endpoints %}<a href="#{{ item.id }}"><b class="m-{{ item.method|lower }}">{{ item.method }}</b>{{ item.title }}</a>{% endfor %}</nav>{% endif %}
+{% for item in endpoints %}<section class="dev-end" id="{{ item.id }}"><div class="dev-about"><h2>{{ item.title }}</h2>
+<p class="dev-path"><b class="m-{{ item.method|lower }}">{{ item.method }}</b><code>{{ item.path }}</code></p>
+<p>{{ item.text }}</p>
+<p>{% if item.key %}Braucht einen <a href="{% url 'api_page' 'schluessel' %}">API-Schlüssel</a>{% if item.right %} mit dem <a href="{% url 'api_page' 'rechte' %}">Recht</a> <code>{{ item.right }}</code>{% endif %}. Möglich sind {{ limit }}.{% else %}Geht ohne API-Schlüssel.{% endif %}</p>
+{% if item.params %}<h3>Parameter{% if item.method == 'POST' or item.method == 'PATCH' %} (als JSON{% if '{id}' in item.path %}, <code>id</code> steht in der Adresse{% endif %}){% endif %}</h3><dl class="dev-list">{% for param in item.params %}<div><dt><code>{{ param.name }}</code><small>{{ param.type }}{% if param.needed %}, Pflicht{% endif %}</small></dt><dd>{{ param.text }}</dd></div>{% endfor %}</dl>{% endif %}
+{% if item.fields %}<h3>Felder der Antwort</h3><dl class="dev-list">{% for field, meaning in item.fields %}<div><dt><code>{{ field }}</code></dt><dd>{{ meaning }}</dd></div>{% endfor %}</dl>{% endif %}
+{% if item.errors %}<h3>Fehler</h3><dl class="dev-list">{% for code, meaning in item.errors %}<div><dt><code>{{ code }}</code></dt><dd>{{ meaning }}</dd></div>{% endfor %}</dl>{% endif %}</div>
+<div class="dev-side">{% include "api/_samples.html" with samples=item.samples %}
+<h3>Antwort</h3><pre>{{ item.answer }}</pre>
+<details class="dev-try"><summary>Ausprobieren</summary><form data-try data-method="{{ item.method }}" data-path="{{ item.path }}" autocomplete="off">
+{% if item.warning %}<p class="alert">{{ item.warning }}</p>{% endif %}
+{% if item.key %}<label>API-Schlüssel<input class="ios-input" type="text" data-key placeholder="jds_…" spellcheck="false" autocapitalize="off" required></label><p class="hint">Bleibt nur auf dieser Seite und wird nicht gespeichert. <a href="{% url 'developer' %}">Schlüssel anlegen</a></p>{% endif %}
+{% for param in item.params %}<label>{{ param.name }}{% if param.type == 'Ja/Nein' %}<select class="ios-input" name="{{ param.name }}" data-type="{{ param.type }}"><option value="">Nicht senden</option><option{% if param.example == 'true' %} selected{% endif %}>true</option><option>false</option></select>{% else %}<input class="ios-input" name="{{ param.name }}" data-type="{{ param.type }}" value="{% if param.name != 'id' %}{{ param.example }}{% endif %}"{% if param.needed %} required{% endif %}{% if param.name == 'id' %} inputmode="numeric" pattern="[0-9]+"{% endif %}>{% endif %}</label>{% endfor %}
+<button class="ios-btn ios-btn-blue">{% if item.method == 'GET' %}Abrufen{% elif item.method == 'DELETE' %}Löschen{% else %}Senden{% endif %}</button><p class="dev-state" role="status"></p><pre hidden></pre></form></details></div></section>
+{% endfor %}{% endblock %}

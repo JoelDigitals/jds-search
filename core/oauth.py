@@ -77,7 +77,7 @@ def userinfo(request):
 
 def endpoints(request):
     # Both addresses work; an issuer has to be the one it was read from.
-    auth = settings.AUTH_HOST and (request.path.startswith("/developer/") or request.get_host() == settings.AUTH_HOST)
+    auth = settings.AUTH_HOST and (request.path.startswith(("/developer/", "/api/")) or request.get_host() == settings.AUTH_HOST)
     base = f"https://{settings.AUTH_HOST}" if auth else site_url(request)
     return {
         "issuer": base,

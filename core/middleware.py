@@ -22,7 +22,7 @@ SUBDOMAIN_CONFIG = {
     "maps": {"name": "JDS Maps", "template": "search/maps.html", "url_name": "maps_view", "prefix": "/search/maps/"},
     "ads": {"name": "JDS Ads", "template": "search/ads.html", "url_name": "ads_home", "prefix": "/search/ads/"},
     "auth": {"name": "JDS Konto", "template": "core/login.html", "url_name": "login"},
-    "api": {"name": "JDS API", "template": "api/docs.html", "url_name": "api_docs", "prefix": "/api/"},
+    "api": {"name": "JDS Developers", "template": "api/home.html", "url_name": "api_docs", "prefix": "/api/"},
 }
 
 # Always reachable regardless of subdomain restriction (auth flow, admin, static).
@@ -49,7 +49,7 @@ def get_subdomain(host):
 
 # These paths belong to the whole site, even where a service could read them as a name (/present/<name>/).
 RESERVED = {config["prefix"].split("/")[1] for config in SUBDOMAIN_CONFIG.values() if "prefix" in config} | {
-    "", "admin", "app", "console", "developer", "favicon.ico", "home", "impressum", "login", "logout", "nutzungsbedingungen", "oauth", "password", "profile", "register",
+    "", "admin", "app", "console", "developer", "developers", "favicon.ico", "home", "impressum", "login", "logout", "nutzungsbedingungen", "oauth", "password", "profile", "register",
     "static", ".well-known", "robots.txt", "sitemap.xml", "llms.txt",
 }
 # Shown on settings.AUTH_HOST, whatever page asked for them.
@@ -86,12 +86,16 @@ def service_address(path, request, subdomain):
     for prefix, name in SERVICES:
         if path.startswith(prefix):
             short = short_path(path, prefix)
-            if name == subdomain or short == path or not {name, "*"} & settings.SUBDOMAIN_LINKS:
+            on_main = name in settings.MAIN_SERVICES
+            if name == subdomain or on_main and subdomain == "main" \
+                    or not on_main and (short == path or not {name, "*"} & settings.SUBDOMAIN_LINKS):
                 break
             host = request.get_host().lower()
             base = next((known for known in BASE_DOMAINS if re.search(rf"(^|\.){re.escape(known)}(:\d+)?$", host)), None)
             if not base:
                 break
+            if on_main:
+                return f"{request.scheme}://{host[host.rindex(base):]}{path}"
             return f"{request.scheme}://{name}.{host[host.rindex(base):]}/{short.lstrip('/')}"
     return path
 
@@ -110,6 +114,10 @@ CRAWLER = re.compile(r"(?<!cu)bot\b|crawler|spider|slurp|meta-externalagent", re
 PROBE = re.compile(r"/\.(?!well-known/)|\.(php\d?|aspx?|jsp|cgi|env|sql|bak)$|/wp-(admin|includes|content|login)", re.I)
 
 
+def is_crawler(request):
+    return bool(CRAWLER.search(request.headers.get("User-Agent", "")))
+
+
 class CrawlerMiddleware:
     """Turns away crawlers from searches and scanners looking for security holes, before they cost any time.
 
@@ -123,7 +131,7 @@ class CrawlerMiddleware:
         if PROBE.search(request.path):
             return HttpResponse("Nicht gefunden", status=404, content_type="text/plain; charset=utf-8")
         if ("q" in request.GET or "/ads/click/" in request.path or request.path.startswith("/click/")) \
-                and CRAWLER.search(request.headers.get("User-Agent", "")):
+                and is_crawler(request):
             return HttpResponse("Suchergebnisse sind laut robots.txt nicht für Crawler gedacht.", status=403,
                                 content_type="text/plain; charset=utf-8")
         return self.get_response(request)
@@ -175,11 +183,23 @@ class SubdomainRoutingMiddleware:
         if not prefix or request.path.startswith(SHARED_PATHS):
             return self.shorten(self.get_response(request), prefix, request)
 
+        # Scripts may use the long path; a detour would only cost them time.
+        opened = request.headers.get("Sec-Fetch-Mode", "navigate") == "navigate" and request.method in ("GET", "HEAD")
+        moved = subdomain in settings.MAIN_SERVICES
+        if opened and (moved or is_crawler(request)):
+            # Crawlers find the same pages on the main domain, the canonical address, without using up the worker.
+            path = request.get_full_path()
+            if not path.startswith(prefix) and (request.path == "/" or (
+                    request.path.split("/")[1] not in RESERVED and _exists(prefix + request.path[1:]))):
+                path = prefix + path[1:]
+            answer = redirect(f"{request.scheme}://{request.get_host()[len(subdomain) + 1:]}/{path.lstrip('/')}")
+            if moved:
+                answer["Cache-Control"] = "private, max-age=86400"  # the next time without asking
+            return answer
+
         if request.path.startswith(prefix):
             short = short_path(request.get_full_path(), prefix)
-            # Scripts may use the long path; a detour would only cost them time.
-            opened = request.headers.get("Sec-Fetch-Mode", "navigate") == "navigate"
-            if opened and request.method in ("GET", "HEAD") and short != request.get_full_path():
+            if opened and short != request.get_full_path():
                 return HttpResponseRedirect("/" + short.lstrip("/"))
         else:
             inside = prefix + request.path[1:]
@@ -194,11 +214,12 @@ class SubdomainRoutingMiddleware:
     def shorten(response, prefix, request):
         if prefix and "Location" in response:
             response["Location"] = short_path(response["Location"], prefix)
-        if not (prefix or settings.SUBDOMAIN_LINKS) or response.streaming \
+        to_subdomains = settings.SUBDOMAIN_LINKS and not is_crawler(request)
+        if not (prefix or to_subdomains) or response.streaming \
                 or not response.get("Content-Type", "").startswith("text/html"):
             return response
         text = response.content.decode(response.charset)
-        if settings.SUBDOMAIN_LINKS:
+        if to_subdomains:
             text = ANCHORS.sub(lambda m: m[1] + service_address(m[2], request, request.jds_subdomain), text)
         if prefix:
             text = LINKS.sub(lambda m: m[1] + short_path(m[2], prefix), text)

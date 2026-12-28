@@ -1,0 +1,15 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>Rechte</h1><p class="dev-lead">{{ text }}</p><div class="dev-text">
+<h2>So funktioniert es</h2><p>Beim Anlegen eines Schlüssels wählst du für jeden Bereich, was er darf. In der <a href="{% url 'developer' %}">Konsole</a> kannst du das jederzeit ändern. Der Schlüssel bleibt dabei derselbe, und die Änderung gilt sofort.</p>
+<p>Eine höhere Stufe enthält die niedrigeren: Wer Termine ändern darf, darf sie auch lesen. Mails zu senden, ist ein eigenes Recht. Es erlaubt nicht, Mails zu lesen.</p>
+<h2>Alle Rechte</h2><dl class="dev-list">{% for right, items in rights %}<div><dt><code>{{ right }}</code></dt><dd>{% for item in items %}<a href="{% url 'api_page' item.slug %}#{{ item.id }}">{{ item.title }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd></div>{% endfor %}</dl>
+<p>Das eigene Profil kann jeder Schlüssel abrufen. Suche und Produktliste gehen ganz ohne Schlüssel.</p>
+<h2>Welche Rechte für welches Programm</h2><dl class="dev-list"><div><dt>Kontaktformular</dt><dd>Nur Mails senden. Wird der Schlüssel bekannt, bleibt dein Postfach zu.</dd></div>
+<div><dt>Anzeige für Termine</dt><dd>Kalender: Lesen</dd></div><div><dt>Abgleich mit einem anderen Kalender</dt><dd>Kalender: Lesen und ändern</dd></div><div><dt>Zähler für neue Mails</dt><dd>Mail: Nur auflisten, ohne Text</dd></div></dl>
+<h2>Wenn ein Recht fehlt</h2><p>JDS antwortet mit Status <code>403</code> und nennt das fehlende Recht in <code>right</code>:</p>
+<pre>{
+  "error": "Diesem Schlüssel fehlt das Recht calendar:write. Ändern kannst du es in der Konsole.",
+  "right": "calendar:write"
+}</pre>
+<h2>Ältere Schlüssel</h2><p>Schlüssel aus der Zeit vor den Rechten behalten, was sie schon konnten: Mails auflisten und senden und Termine lesen. Für alles andere schaltest du die Rechte in der Konsole frei.</p>
+</div>{% endblock %}

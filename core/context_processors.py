@@ -79,6 +79,8 @@ APP_BARS = (
     ("/insights/", "Insights", "i-chart", "insights_home", "", ""),
     ("/console/", "Search Console", "i-globe", "console_home", "", ""),
     ("/search/ads/", "Ads", "i-ads", "ads_home", "", ""),
+    ("/api/", "Developers", "i-code", "api_docs", "", "Dokumentation durchsuchen"),
+    ("/developer/", "Developers", "i-code", "api_docs", "", "Dokumentation durchsuchen"),
 )
 
 
@@ -96,11 +98,14 @@ def app_bar(request):
 
 
 def seo(request):
+    from urllib.parse import urljoin
+
     from core.seo import is_indexable, site_url
 
     return {
         "site_url": site_url(request),
         "canonical_url": site_url(request) + request.path,
+        "og_icon": urljoin(site_url(request), static("icon-512.png")),
         "indexable": is_indexable(request),
         "insights_key": settings.INSIGHTS_SITE_KEY,
         "google_site_verification": settings.GOOGLE_SITE_VERIFICATION,

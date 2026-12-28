@@ -1,0 +1,67 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>Anmeldung mit Server</h1><p class="dev-lead">{{ text }}</p><div class="dev-text">
+<h2>Vorbereitung</h2><p>Trag in der <a href="{% url 'developer' %}#oauth">Konsole</a> eine „Website mit Server“ ein. Zum Testen nimmst du als Weiterleitungsadresse <code>http://localhost:5000/login/jds</code>. Für <code>localhost</code> ist <code>http://</code> erlaubt, sonst nur <code>https://</code>.</p>
+<p>Lege drei Umgebungsvariablen an: <code>JDS_CLIENT_ID</code>, <code>JDS_CLIENT_SECRET</code> und <code>SESSION_KEY</code> mit einem langen Zufallswert.</p>
+<h2>Vollständiges Beispiel mit Flask</h2><pre>pip install flask requests</pre><p>Speichere das als <code>app.py</code> und starte es mit <code>flask run</code>:</p>
+<pre>import os
+import secrets
+from urllib.parse import urlencode
+
+import requests
+from flask import Flask, abort, redirect, request, session
+
+JDS = "{{ oauth.issuer }}"
+CLIENT_ID = os.environ["JDS_CLIENT_ID"]
+CLIENT_SECRET = os.environ["JDS_CLIENT_SECRET"]
+BACK = "http://localhost:5000/login/jds"
+{% filter force_escape %}{% verbatim %}
+app = Flask(__name__)
+app.secret_key = os.environ["SESSION_KEY"]
+
+
+@app.get("/")
+def home():
+    name = session.get("name")
+    return {"angemeldet": name} if name else '<a href="/login/jds/start">Mit JDS anmelden</a>'
+
+
+@app.get("/login/jds/start")
+def start():
+    session["state"] = secrets.token_urlsafe(24)
+    return redirect(f"{JDS}/oauth/authorize/?" + urlencode({
+        "response_type": "code",
+        "client_id": CLIENT_ID,
+        "redirect_uri": BACK,
+        "scope": "profile email",
+        "state": session["state"],
+    }))
+
+
+@app.get("/login/jds")
+def finish():
+    state = session.pop("state", None)
+    if not state or request.args.get("state") != state:
+        abort(400)
+    if "code" not in request.args:
+        return redirect("/")  # Der Besucher hat abgelehnt.
+
+    token = requests.post(f"{JDS}/oauth/token/", auth=(CLIENT_ID, CLIENT_SECRET), data={
+        "grant_type": "authorization_code",
+        "code": request.args["code"],
+        "redirect_uri": BACK,
+    }, timeout=10)
+    token.raise_for_status()
+
+    profile = requests.get(f"{JDS}/oauth/userinfo/", headers={
+        "Authorization": f"Bearer {token.json()['access_token']}",
+    }, timeout=10)
+    profile.raise_for_status()
+
+    # Hier das eigene Konto zu profile["sub"] suchen oder anlegen.
+    session["user"] = profile.json()["sub"]
+    session["name"] = profile.json()["name"]
+    return redirect("/"){% endverbatim %}{% endfilter %}</pre>
+<h2>Konten verknüpfen</h2><p>Speichere <code>sub</code> bei deinem Nutzer und suche ihn beim nächsten Mal damit. Benutzername und Name können sich ändern, <code>sub</code> nicht.</p>
+<p>Gibt es bei dir schon ein Konto mit derselben Mailadresse, verknüpfe es nur, wenn <code>email_verified</code> den Wert <code>true</code> hat und die Adresse auch bei dir bestätigt ist.</p>
+<h2>Prüfliste vor dem Start</h2><ul><li>Die Weiterleitungsadresse stimmt Zeichen für Zeichen mit der in der Konsole überein, auch beim Schrägstrich am Ende.</li><li><code>state</code> wird geprüft und nur einmal benutzt.</li><li>Das Client-Secret steht nur auf dem Server.</li><li>Lehnt jemand ab, landet er wieder auf einer brauchbaren Seite.</li></ul>
+</div>{% endblock %}

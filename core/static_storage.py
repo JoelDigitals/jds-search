@@ -1,4 +1,5 @@
 import hashlib
+import os
 from functools import lru_cache
 
 from django.conf import settings
@@ -21,4 +22,8 @@ class VersionedStaticFilesStorage(StaticFilesStorage):
 
     def url(self, name):
         url = super().url(name)
+        if settings.DEBUG and not url.endswith("/"):
+            # While developing: a new version with every change, or browsers mix new scripts with old styles.
+            path = finders.find(name)
+            return f"{url}?v={os.stat(path).st_mtime_ns // 1_000_000:x}" if path else url
         return f"{url}?v={file_version(name)}" if settings.STATIC_VERSION and not url.endswith("/") else url

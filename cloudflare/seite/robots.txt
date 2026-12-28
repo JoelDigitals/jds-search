@@ -1,0 +1,13 @@
+User-agent: *
+Allow: /
+Disallow: /admin/
+Disallow: /search/admin/
+Disallow: /api/v1/
+Disallow: /search/?
+Disallow: /*?q=
+Disallow: /*&q=
+Disallow: /search/ads/click/
+Disallow: /search/autocomplete/
+Disallow: /search/extra/
+
+Sitemap: https://jds-search.de/sitemap.xml

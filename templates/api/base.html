@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% load static %}{% block title %}{{ name }} – JDS Developers{% endblock %}{% block description %}{{ text }} Dokumentation für Entwickler mit Beispielen.{% endblock %}
+{% block content %}<main class="acc dev">
+<nav class="acc-nav" aria-label="Developers"><a href="{% url 'api_docs' %}"><svg class="ic"><use href="#i-code"/></svg>Übersicht</a>
+<a href="{% url 'developer' %}"{% if here == 'konsole' %} class="on" aria-current="page"{% endif %}><svg class="ic"><use href="#i-gear"/></svg>Konsole</a>
+{% for group, pages in menu %}<h2>{{ group }}</h2>
+{% for page in pages %}<a href="{% url 'api_page' page.slug %}"{% if page.slug == here %} class="on" aria-current="page"{% endif %}><svg class="ic"><use href="#i-{{ page.icon }}"/></svg>{{ page.name }}</a>
+{% endfor %}{% endfor %}</nav>
+<div class="acc-main">{% block docs %}{% endblock %}
+{% if before or after %}<nav class="dev-next" aria-label="Weitere Seiten">{% if before %}<a href="{% url 'api_page' before.slug %}"><small>Zurück</small>{{ before.name }}</a>{% endif %}{% if after %}<a href="{% url 'api_page' after.slug %}" class="next"><small>Weiter</small>{{ after.name }}</a>{% endif %}</nav>{% endif %}</div></main>{% endblock %}
+{% block extra_js %}<script src="{% static 'js/developers.js' %}" defer></script>{% endblock %}

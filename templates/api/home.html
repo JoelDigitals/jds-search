@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% load static %}{% block title %}JDS Developers: API und Anleitungen{% endblock %}{% block description %}Nutze Suche, Mail, Kalender und Marktplatz von JDS in deinen Programmen und lass Besucher sich mit JDS anmelden. REST API mit Beispielen.{% endblock %}
+{% block content %}<main class="dev dev-home">
+{% if query %}<h1>Dokumentation: {{ query }}</h1>
+{% for page in hits %}{% if forloop.first %}<div class="dev-cards">{% endif %}<a href="{% url 'api_page' page.slug %}"><svg class="ic"><use href="#i-{{ page.icon }}"/></svg><span><b>{{ page.name }}</b><small>{{ page.text }}</small></span></a>{% if forloop.last %}</div>{% endif %}
+{% empty %}<p class="dev-lead">Dazu gibt es keine Seite. Versuche ein anderes Wort oder geh zurück zur <a href="{% url 'api_docs' %}">Übersicht</a>.</p>{% endfor %}
+{% else %}<section class="dev-hero"><div><h1>Baue mit JDS</h1>
+<p class="dev-lead">Hol dir Suche, Mail, Kalender und Marktplatz in deine Programme und lass Besucher sich mit ihrem JDS-Konto anmelden.</p>
+<div class="dev-go"><a href="{% url 'api_page' 'erste-schritte' %}" class="ios-btn ios-btn-blue">Erste Schritte</a><a href="{% url 'developer' %}" class="ios-btn">Zur Konsole</a></div></div>
+<div class="dev-side">{% include "api/_samples.html" with samples=first.samples %}<pre>{{ first.answer }}</pre></div></section>
+{% for group, pages in menu %}<section><h2>{{ group }}</h2><div class="dev-cards">{% for page in pages %}<a href="{% url 'api_page' page.slug %}"><svg class="ic"><use href="#i-{{ page.icon }}"/></svg><span><b>{{ page.name }}</b><small>{{ page.text }}</small></span></a>{% endfor %}</div></section>
+{% endfor %}{% endif %}</main>{% endblock %}
+{% block extra_js %}<script src="{% static 'js/developers.js' %}" defer></script>{% endblock %}

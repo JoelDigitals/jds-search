@@ -31,7 +31,7 @@ from search.models import AdCampaign, DomainVerification, SearchIndex, SearchQue
 PUBLIC = [
     "/", "/login/", "/register/", "/translate/", "/news/", "/developer/", "/search/", "/search/?q=test",
     "/search/maps/", "/search/privacy/", "/impressum/", "/nutzungsbedingungen/", "/search/dns-guide/", "/jdai/", "/planner/", "/marketplace/",
-    "/insights/", "/present/", "/search/ads/", "/api/", "/robots.txt", "/sitemap.xml", "/api/v1/search/?q=a",
+    "/insights/", "/present/", "/search/ads/", "/api/", "/api/?q=mail", "/robots.txt", "/sitemap.xml", "/api/v1/search/?q=a",
     "/api/v1/search/stats/", "/api/v1/marketplace/products/",
 ]
 PRIVATE = [
@@ -163,6 +163,31 @@ class PageTests(JDSTestCase):
             page = get("jds-search.de")
             self.assertContains(page, 'href="http://maps.jds-search.de/"')
             self.assertContains(page, 'href="/mail/"')
+
+    @override_settings(ALLOWED_HOSTS=["*"], SUBDOMAIN_LINKS={"*"}, MAIN_SERVICES={"search"})
+    def test_search_lives_on_the_main_domain(self):
+        def get(host, path="/", **headers):
+            return self.client.get(path, headers={"host": f"{host}jds-search.de", **headers})
+
+        for path, target in (("/", "/search/"), ("/?q=tee&type=news", "/search/?q=tee&type=news"), ("/search/?q=tee", "/search/?q=tee"),
+                             ("/history/", "/search/history/"), ("/maps/", "/search/maps/"), ("/mail/", "/mail/")):
+            with self.subTest(path):
+                self.assertEqual(get("search.", path)["Location"], "http://jds-search.de" + target)
+        self.assertEqual(get("search.", "/search/autocomplete/?q=te", **{"sec-fetch-mode": "cors"}).status_code, 200)
+        self.assertContains(get("mail."), 'href="http://jds-search.de/search/"')
+        self.assertContains(get(""), 'href="/search/"')
+        self.assertContains(get(""), 'href="http://mail.jds-search.de/"')
+        self.assertEqual(get("", "/search/?q=tee").status_code, 200)
+
+    @override_settings(ALLOWED_HOSTS=["*"], SUBDOMAIN_LINKS={"*"})
+    def test_crawlers_stay_on_the_main_domain(self):
+        def get(host, path="/"):
+            return self.client.get(path, headers={"host": host, "User-Agent": "Googlebot/2.1"})
+
+        self.assertEqual(get("present.jds-search.de", "/tom/")["Location"], "http://jds-search.de/present/tom/")
+        self.assertEqual(get("maps.jds-search.de")["Location"], "http://jds-search.de/search/maps/")
+        self.assertContains(get("jds-search.de"), 'href="/search/maps/"')
+        self.assertNotContains(get("jds-search.de"), "//maps.jds-search.de")
 
     @override_settings(JDS_PROXY_KEY="k1")
     def test_cloudflare_worker(self):
@@ -858,10 +883,15 @@ class SearchTests(JDSTestCase):
         code = ("from jds_search.wsgi import application as app\n"
                 "from django.test import Client\n"
                 "answer = Client().get('/static/css/style.css', secure=True)\n"
-                "print(answer.status_code, answer['Cache-Control'])\n"
+                "print(answer.status_code, answer['Cache-Control'], answer['Access-Control-Allow-Origin'])\n"
+                "page = Client().get('/translate/', secure=True, headers={'host': 'jds-search.de'}).content.decode()\n"
+                "print('files:', set(__import__('re').findall(r'[^\"]*/static/[^\"?]*', page)))\n"
                 "print(Client().get('/login/', secure=True, headers={'host': 'mail.jds-search.de'})['Location'])")
         done = subprocess.run([sys.executable, "-c", code], env=env, cwd=settings.BASE_DIR, capture_output=True, text=True, timeout=60)
         self.assertIn("200 public, max-age=86400, stale-while-revalidate", done.stdout, done.stderr[-1500:])
+        self.assertIn("'https://jds-search.de/static/css/style.css'", done.stdout, done.stderr[-1500:])
+        self.assertNotIn("'/static/", done.stdout)
+        self.assertNotIn("https://jds-search.dehttps", done.stdout)
         self.assertIn("https://auth.jds-search.de/login/?next=https%3A%2F%2Fmail.jds-search.de%2F", done.stdout)
 
     @override_settings(PASSWORD_HASHERS=["core.hashers.SteadyPBKDF2PasswordHasher"])
@@ -1004,16 +1034,99 @@ class ApiTests(JDSTestCase):
     def test_key_access(self):
         self.assertEqual(self.client.get("/api/v1/mail/inbox/").status_code, 401)
         key, key_hash, prefix = APIKey.generate()
-        APIKey.objects.create(user=self.mia, name="k", key_hash=key_hash, prefix=prefix)
+        APIKey.objects.create(user=self.mia, name="k", key_hash=key_hash, prefix=prefix,
+                              rights="mail:write mail:send calendar:write notes:write marketplace:write")
         auth = {"authorization": f"Bearer {key}"}
         for path in ("mail/inbox", "calendar/events", "user/profile"):
             self.assertEqual(self.client.get(f"/api/v1/{path}/", headers=auth).status_code, 200)
         response = self.client.post("/api/v1/mail/send/", {"to": "tom@jds-search.de", "subject": "S", "body": "B"},
                                     content_type="application/json", headers=auth)
-        self.assertEqual(response.json(), {"status": "sent"})
+        self.assertEqual(response.json()["status"], "sent")
         self.assertTrue(Email.objects.filter(user=self.tom).exists())
         self.client.post("/developer/", {"action": "revoke_key", "key_id": APIKey.objects.get().pk})
         self.assertEqual(self.client.get("/api/v1/mail/inbox/", headers=auth).status_code, 403)
+
+
+class DeveloperPortalTests(JDSTestCase):
+    def test_every_page(self):
+        from api.docs import ENDPOINTS, PAGES
+
+        home = self.client.get("/api/")
+        sitemap = self.client.get("/sitemap.xml").content.decode()
+        for slug in PAGES:
+            with self.subTest(slug):
+                self.assertContains(home, f'href="/api/docs/{slug}/"')
+                self.assertContains(self.client.get(f"/api/docs/{slug}/"), 'aria-current="page"')
+                self.assertIn(f"/api/docs/{slug}/", sitemap)
+        self.assertEqual(self.client.get("/api/docs/gibt-es-nicht/").status_code, 404)
+        self.assertRedirects(self.client.get("/developers/"), "/api/")
+        self.assertLessEqual(set(ENDPOINTS), set(PAGES))
+
+    def test_python_examples_are_valid(self):
+        from html import unescape
+
+        from api.docs import PAGES
+
+        found = 0
+        for slug in PAGES:
+            page = self.client.get(f"/api/docs/{slug}/").content.decode()
+            for code in re.findall(r"<pre[^>]*>(.*?)</pre>", page, re.S):
+                if code.startswith(("import ", "from ")):
+                    found += 1
+                    with self.subTest(slug):
+                        compile(unescape(code), slug, "exec")
+        self.assertGreater(found, 8)
+
+    def test_reference_matches_the_api(self):
+        from api.docs import ENDPOINTS
+
+        key, key_hash, prefix = APIKey.generate()
+        APIKey.objects.create(user=self.mia, name="k", key_hash=key_hash, prefix=prefix,
+                              rights="mail:write mail:send calendar:write notes:write marketplace:write")
+        for item in (item for items in ENDPOINTS.values() for item in items):
+            with self.subTest(item["path"]):
+                path = item["path"].replace("{id}", "1")
+                answer = getattr(self.client, item["method"].lower())(path)
+                self.assertEqual(answer.status_code, 401 if item["key"] else 404 if "{id}" in item["path"] else 200)
+
+    def test_examples_show_the_real_answers(self):
+        """Runs every call of the reference, in the order create, read, change, delete."""
+        from api.docs import ENDPOINTS
+
+        key, key_hash, prefix = APIKey.generate()
+        APIKey.objects.create(user=self.mia, name="k", key_hash=key_hash, prefix=prefix,
+                              rights="mail:write mail:send calendar:write notes:write marketplace:write")
+        mail = Email.objects.create(user=self.mia, sender="a@b.de", recipient="c@d.de", subject="S")
+        ids, order = {"mail": mail.pk}, ["POST", "GET", "PATCH", "DELETE"]
+        for slug, items in ENDPOINTS.items():
+            for item in sorted(items, key=lambda item: order.index(item["method"])):
+                with self.subTest(slug, item=item["id"]):
+                    data = {name: {"true": True}.get(example, example) for name, _kind, _needed, _text, example
+                            in item["params"] if example and name != "id"}
+                    if item["id"] == "send":
+                        data["to"] = "tom@jds-search.de"
+                    path = item["path"].replace("{id}", str(ids.get(slug)))
+                    extra = {} if item["method"] in ("GET", "DELETE") else {"content_type": "application/json"}
+                    answer = getattr(self.client, item["method"].lower())(
+                        path, data, headers={"authorization": f"Bearer {key}"}, **extra)
+                    self.assertIn(answer.status_code, (200, 201), answer.content)
+                    self.assertEqual(set(answer.json()), set(item["answer"]))
+                    if item["id"] == "create":
+                        ids[slug] = answer.json()["id"]
+
+    def test_search(self):
+        def names(query):
+            return [page["slug"] for page in self.client.get("/api/", {"q": query}).context["hits"]]
+
+        self.assertEqual(names("pkce"), ["anmelden", "anmelden-app"])
+        self.assertEqual(names("mail senden")[0], "mail")
+        self.assertContains(self.client.get("/api/?q=xyzzy"), "keine Seite")
+
+    def test_new_key_is_shown_once(self):
+        page = self.client.post("/developer/", {"action": "create_key", "key_name": "x" * 300})
+        self.assertContains(page, page.context["new_key"])
+        self.assertEqual(len(APIKey.objects.get().name), 200)
+        self.assertNotIn("new_key", self.client.get("/developer/").context)
 
 
 class ResultListTests(JDSTestCase):

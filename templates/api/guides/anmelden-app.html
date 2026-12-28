@@ -1,0 +1,54 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>Anmeldung ohne Server</h1><p class="dev-lead">{{ text }}</p><div class="dev-text">
+<h2>Warum PKCE</h2><p>In einer App oder reinen Browser-Seite kann jeder ein Secret auslesen. Stattdessen denkt sich deine Seite bei jeder Anmeldung ein Geheimnis aus, den <code>code_verifier</code>. JDS bekommt zuerst nur dessen Prüfsumme und beim Einlösen das Geheimnis selbst. Ein abgefangener Code ist damit wertlos.</p>
+<h2>Vorbereitung</h2><p>Trag in der <a href="{% url 'developer' %}#oauth">Konsole</a> eine „App oder reine Browser-Seite“ ein. Die Weiterleitungsadresse ist die Seite, auf der das Script läuft.</p>
+<h2>Vollständiges Beispiel</h2><p>Die Seite braucht <code>https://</code> oder <code>localhost</code>, sonst sperrt der Browser die Verschlüsselungsfunktionen.</p>
+<pre>{% filter force_escape %}<button id="login">Mit JDS anmelden</button>
+<p id="hello"></p>
+<script type="module">
+const JDS = "{{ oauth.issuer }}";{% verbatim %}
+const CLIENT_ID = "DEINE_CLIENT_ID";
+const BACK = location.origin + location.pathname;
+
+const encode = (bytes) => btoa(String.fromCharCode(...bytes))
+  .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+const random = () => encode(crypto.getRandomValues(new Uint8Array(32)));
+
+document.querySelector("#login").onclick = async () => {
+  const verifier = random(), state = random();
+  sessionStorage.setItem("jds", JSON.stringify({ verifier, state }));
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  location.href = `${JDS}/oauth/authorize/?` + new URLSearchParams({
+    response_type: "code",
+    client_id: CLIENT_ID,
+    redirect_uri: BACK,
+    scope: "profile email",
+    state,
+    code_challenge: encode(new Uint8Array(hash)),
+    code_challenge_method: "S256",
+  });
+};
+
+const answer = new URLSearchParams(location.search);
+const saved = JSON.parse(sessionStorage.getItem("jds") || "null");
+if (answer.has("code") && saved && answer.get("state") === saved.state) {
+  sessionStorage.removeItem("jds");
+  history.replaceState(null, "", BACK);
+  const token = await fetch(`${JDS}/oauth/token/`, {
+    method: "POST",
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code: answer.get("code"),
+      redirect_uri: BACK,
+      client_id: CLIENT_ID,
+      code_verifier: saved.verifier,
+    }),
+  }).then((r) => r.json());
+  const profile = await fetch(`${JDS}/oauth/userinfo/`, {
+    headers: { Authorization: `Bearer ${token.access_token}` },
+  }).then((r) => r.json());
+  document.querySelector("#hello").textContent = `Hallo ${profile.name}!`;
+}
+</script>{% endverbatim %}{% endfilter %}</pre>
+<h2>Nur im Browser angemeldet</h2><p>So weiß deine Seite, wer davor sitzt. Dein Server weiß es nicht. Glaube ihm keine <code>sub</code>, die der Browser nur mitschickt. Hast du einen Server, nimm die <a href="{% url 'api_page' 'anmelden-server' %}">Anmeldung mit Server</a>.</p>
+</div>{% endblock %}

@@ -1,0 +1,14 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>Häufige Probleme</h1><p class="dev-lead">{{ text }}</p><div class="dev-text">
+<h2>„API-Key erforderlich“, obwohl ich einen sende</h2><p>Vor dem Schlüssel muss <code>Bearer</code> und genau ein Leerzeichen stehen. Prüfe auch, ob die Umgebungsvariable gesetzt ist: Ist sie leer, kommt nur <code>Bearer</code> an.</p>
+<h2>„Ungültiger API-Key“</h2><p>Der Schlüssel ist widerrufen oder unvollständig kopiert. Er beginnt mit <code>jds_</code> und hat danach 48 Zeichen. Ein Anführungszeichen oder Zeilenumbruch am Ende macht ihn ungültig.</p>
+<h2>„Diesem Schlüssel fehlt das Recht …“</h2><p>Öffne den Schlüssel in der <a href="{% url 'developer' %}">Konsole</a>, stell den Bereich passend ein und speichere. Der Schlüssel bleibt derselbe, die Änderung gilt sofort.</p>
+<h2>Der Browser meldet einen CORS-Fehler</h2><p>Die REST API ist nicht für Aufrufe von fremden Websites gedacht. Ruf sie von deinem Server aus auf, wie im Beispiel <a href="{% url 'api_page' 'suchfeld' %}">Suchfeld</a>.</p>
+<h2>Mein POST kommt als GET an</h2><p>Der Schrägstrich am Ende der Adresse fehlt, oder du rufst <code>http://</code> statt <code>https://</code> auf. Bei der Weiterleitung geht der Inhalt verloren.</p>
+<h2>Die Mail geht nicht nach außen</h2><p>Der Grund steht in <code>error</code>. Mit einer JDS-Adresse erreichst du oft nur andere JDS-Adressen. Die Mail liegt dann in deinen Entwürfen.</p>
+<h2>Anmeldung: die Weiterleitungsadresse passt nicht</h2><p><code>redirect_uri</code> muss genau so in der Konsole stehen, mit <code>https://</code>, <code>www</code> und Schrägstrich am Ende. Du kannst bis zu zehn Adressen eintragen, zum Beispiel eine zum Testen.</p>
+<h2>Anmeldung: <code>invalid_grant</code></h2><p>Der Code ist älter als 2 Minuten, wurde schon benutzt oder gehört zu einer anderen Weiterleitungsadresse. Lädt jemand die Seite nach der Anmeldung neu, wird derselbe Code noch einmal gesendet. Leite deshalb nach dem Einlösen sofort weiter.</p>
+<h2>Anmeldung: <code>invalid_client</code></h2><p>Client-ID oder Client-Secret sind falsch. Ein neues Secret macht das alte sofort ungültig.</p>
+<h2>Im Profil fehlt die Mailadresse</h2><p>Frag auch nach dem Umfang <code>email</code>. Baue deine Website trotzdem so, dass sie ohne Adresse auskommt.</p>
+<h2>Nichts davon hilft</h2><p>Schreib an <a href="mailto:info@joel-digitals.com">info@joel-digitals.com</a>. Nenne Adresse, Uhrzeit, Status und Fehlertext, aber niemals deinen Schlüssel.</p>
+</div>{% endblock %}

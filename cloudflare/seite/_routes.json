@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "include": ["/*"],
+  "exclude": [
+    "/robots.txt", "/favicon.ico",
+    "/*.php", "/*.asp", "/*.aspx", "/*.jsp", "/*.cgi", "/*.env", "/*.sql", "/*.bak",
+    "/wp-admin/*", "/wp-includes/*", "/wp-content/*", "/.git/*", "/.aws/*", "/.vscode/*"
+  ]
+}

@@ -1,0 +1,51 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>Termine aus einer Tabelle</h1><p class="dev-lead">{{ text }}</p><div class="dev-text">
+<h2>1. Tabelle vorbereiten</h2><p>Speichere deine Tabelle als CSV-Datei mit dem Namen <code>termine.csv</code>. In Excel heißt das Format „CSV UTF-8 (durch Trennzeichen getrennt)“. Die erste Zeile nennt die Spalten:</p>
+<pre>Titel;Beginn;Ende;Ort
+Training;11.01.2027 18:00;11.01.2027 19:30;Sporthalle
+Elternabend;14.01.2027 19:00;;Schule</pre>
+<p>Fehlt das Ende, dauert der Termin eine Stunde.</p>
+<h2>2. Programm</h2><p>Dein Schlüssel braucht für den Kalender das Recht „Lesen und ändern“. Speichere es daneben als <code>eintragen.py</code>. Termine, die es mit gleichem Titel und Beginn schon gibt, überspringt es. Du kannst es also mehrmals starten.</p>
+<pre>import csv
+import os
+from datetime import datetime, timedelta
+
+import requests
+
+EVENTS = "{{ site_url }}/api/v1/calendar/events/"{% filter force_escape %}{% verbatim %}
+jds = requests.Session()
+jds.headers["Authorization"] = f"Bearer {os.environ['JDS_KEY']}"
+
+
+def moment(value):
+    return datetime.strptime(value.strip(), "%d.%m.%Y %H:%M")
+
+
+def exists(title, start):
+    day = start.date()
+    answer = jds.get(EVENTS, params={"from": day, "to": day + timedelta(days=1), "q": title}, timeout=10)
+    answer.raise_for_status()
+    return any(
+        event["title"] == title and event["start_time"].startswith(f"{start:%Y-%m-%dT%H:%M}")
+        for event in answer.json()["events"]
+    )
+
+
+with open("termine.csv", encoding="utf-8-sig", newline="") as file:
+    for row in csv.DictReader(file, delimiter=";"):
+        title, start = row["Titel"].strip(), moment(row["Beginn"])
+        if exists(title, start):
+            print("Schon da:", title)
+            continue
+        event = {"title": title, "start_time": start.isoformat(), "location": row["Ort"] or ""}
+        if row["Ende"]:
+            event["end_time"] = moment(row["Ende"]).isoformat()
+        answer = jds.post(EVENTS, json=event, timeout=10)
+        if answer.ok:
+            print("Eingetragen:", title)
+        else:
+            print("Fehler bei", title, "-", answer.json()["error"]){% endverbatim %}{% endfilter %}</pre>
+<h2>3. Starten</h2><pre>python eintragen.py</pre>
+<h2>In einen anderen Kalender</h2><p>Die Termine landen in deinem ersten Kalender. Die Nummern der anderen zeigt dir <a href="{% url 'api_page' 'kalender' %}#calendars">Kalender auflisten</a>. Ergänze dann <code>"calendar": NUMMER</code> bei den Angaben des Termins.</p>
+<h2>Große Tabellen</h2><p>Pro Termin macht das Programm zwei Aufrufe. Mit 100 Aufrufen pro Stunde schafft es also 50 Termine. Teile größere Tabellen auf, oder importiere sie im JDS Kalender als ICS-Datei.</p>
+</div>{% endblock %}

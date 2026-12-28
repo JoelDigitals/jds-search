@@ -1,0 +1,77 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>Suchfeld für deine Website</h1><p class="dev-lead">{{ text }}</p><div class="dev-text">
+<h2>So funktioniert es</h2><p>Der Browser darf die API nicht direkt von einer fremden Website aufrufen. Dein Server nimmt die Anfrage deshalb an, fragt JDS und gibt die Treffer weiter. Einen Schlüssel brauchst du für die Suche nicht.</p>
+<h2>1. Server</h2><pre>pip install flask requests</pre><p>Speichere das als <code>app.py</code>. Gleiche Anfragen beantwortet es 10 Minuten lang aus dem Speicher.</p>
+<pre>import time
+
+import requests
+from flask import Flask, request
+
+JDS = "{{ site_url }}"{% filter force_escape %}{% verbatim %}
+app = Flask(__name__, static_folder=".", static_url_path="/files")
+cache = {}
+
+
+@app.get("/")
+def home():
+    return app.send_static_file("index.html")
+
+
+@app.get("/suche")
+def search():
+    query = request.args.get("q", "").strip()[:100]
+    if not query:
+        return {"results": []}
+    saved = cache.get(query)
+    if saved and time.time() - saved[0] < 600:
+        return saved[1]
+    try:
+        answer = requests.get(f"{JDS}/api/v1/search/", params={"q": query, "limit": 5}, timeout=10)
+        answer.raise_for_status()
+    except requests.RequestException:
+        return {"error": "Die Suche ist gerade nicht erreichbar."}, 502
+    if len(cache) > 500:
+        cache.clear()
+    cache[query] = (time.time(), answer.json())
+    return cache[query][1]{% endverbatim %}{% endfilter %}</pre>
+<h2>2. Seite</h2><p>Speichere das daneben als <code>index.html</code>:</p>
+<pre>{% filter force_escape %}{% verbatim %}<!DOCTYPE html>
+<html lang="de">
+<meta charset="UTF-8">
+<title>Suche</title>
+<form id="search">
+  <label>Suchen <input type="search" name="q" required></label>
+  <button>Suchen</button>
+</form>
+<p id="state" role="status"></p>
+<ul id="hits"></ul>
+<script>
+const form = document.querySelector("#search");
+const state = document.querySelector("#state");
+const list = document.querySelector("#hits");
+
+form.onsubmit = async (event) => {
+  event.preventDefault();
+  list.replaceChildren();
+  state.textContent = "Suche läuft …";
+  try {
+    const answer = await fetch("/suche?" + new URLSearchParams(new FormData(form)));
+    const data = await answer.json();
+    if (!answer.ok) throw new Error(data.error);
+    state.textContent = data.results.length ? "" : "Nichts gefunden.";
+    for (const hit of data.results) {
+      const item = document.createElement("li"), link = document.createElement("a");
+      if (/^https?:/.test(hit.url)) link.href = hit.url;
+      link.textContent = hit.title;
+      item.append(link, " " + hit.description);
+      list.append(item);
+    }
+  } catch (error) {
+    state.textContent = error.message;
+  }
+};
+</script>
+</html>{% endverbatim %}{% endfilter %}</pre>
+<h2>3. Starten</h2><pre>flask run</pre><p>Öffne <code>http://localhost:5000</code> und suche etwas.</p>
+<h2>Worauf es ankommt</h2><ul><li>Titel und Beschreibung stammen von fremden Websites. Das Beispiel setzt sie mit <code>textContent</code> ein, niemals mit <code>innerHTML</code>. So kann kein fremder Code auf deiner Seite laufen.</li><li>Nutzt du die Suche für eine größere Website, bremse zu viele Anfragen von einem Besucher auf deinem Server.</li></ul>
+</div>{% endblock %}

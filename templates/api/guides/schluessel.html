@@ -1,0 +1,9 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>API-Schlüssel</h1><p class="dev-lead">{{ text }}</p><div class="dev-text">
+<h2>Anlegen</h2><p>In der <a href="{% url 'developer' %}">Konsole</a> legst du Schlüssel an und widerrufst sie. Nimm für jedes Programm einen eigenen, dann kannst du ihn einzeln abschalten. JDS speichert nur eine Prüfsumme und kann dir den Schlüssel später nicht mehr zeigen.</p>
+<h2>Mitsenden</h2><p>Der Schlüssel gehört bei jedem Aufruf in den Header <code>Authorization</code>:</p>
+<pre>Authorization: Bearer jds_DEIN_SCHLUESSEL</pre>
+<h2>Sicher aufbewahren</h2><p>Wer deinen Schlüssel hat, darf alles, was du ihm erlaubt hast. Gib ihm deshalb nur die <a href="{% url 'api_page' 'rechte' %}">Rechte</a>, die dein Programm braucht.</p>
+<ul><li>Speichere ihn auf deinem Server, zum Beispiel in einer Umgebungsvariablen.</li><li>Schreib ihn nicht in eine Website, eine App oder ein öffentliches Git-Repository.</li><li>Ist er bekannt geworden, widerrufe ihn sofort. Er gilt ab dann nicht mehr.</li></ul>
+<h2>Daten anderer Nutzer</h2><p>Ein Schlüssel öffnet immer nur dein eigenes Konto. Sollen sich andere bei dir anmelden, nimm <a href="{% url 'api_page' 'anmelden' %}">Mit JDS anmelden</a>.</p>
+</div>{% endblock %}

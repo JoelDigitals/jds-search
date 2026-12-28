@@ -21,6 +21,7 @@ from django.utils.dateparse import parse_date
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
+from api.docs import PAGES
 from core.news_data import NEWS_ARTICLES
 from core.seo import DEMO_PREFIX, FAQ, site_url
 from core.utils import decimal_param, int_param
@@ -1241,7 +1242,7 @@ def llms_view(request):
         ("jdai_home", "JDAI", "KI-Assistent mit Open-Source-Modellen"),
         ("translate", "Übersetzer", "Texte übersetzen"),
         ("insights_home", "Insights", "Besucherstatistik und SEO-Prüfung für Websites"),
-        ("api_docs", "API", "Schnittstelle für Entwickler"),
+        ("api_docs", "Developers", "Schnittstellen und Anleitungen für Entwickler"),
         ("privacy", "Datenschutz", "Umgang mit Daten"),
         ("terms", "Nutzungsbedingungen", "Regeln für die Nutzung"),
         ("imprint", "Impressum", "Betreiber: Joel Digitals"),
@@ -1267,6 +1268,8 @@ def sitemap_view(request):
         "translate", "news", "insights_home", "api_docs", "privacy", "terms", "imprint",
     ]:
         add(host + reverse(name))
+    for slug in PAGES:
+        add(host + reverse("api_page", args=[slug]))
 
     profiles = (
         BusinessProfile.objects.filter(is_published=True)

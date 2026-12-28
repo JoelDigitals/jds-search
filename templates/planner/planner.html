@@ -1,24 +1,30 @@
 {% extends "base.html" %}{% load static %}{% block title %}{{ month_name }} {{ year }} – JDS Kalender{% endblock %}
 {% block topbar_class %}cal-top{% endblock %}
-{% block topbar_search %}<div class="cal-bar"><button type="button" class="ios-btn ios-btn-sm" id="calToday">Heute</button><button type="button" class="ios-btn-apps" id="calPrev" aria-label="Zurück" title="Zurück"><svg class="ic"><use href="#i-left"/></svg></button><button type="button" class="ios-btn-apps" id="calNext" aria-label="Weiter" title="Weiter"><svg class="ic"><use href="#i-right"/></svg></button><h1 id="calTitle">{{ month_name }} {{ year }}</h1>
-<input type="search" id="calSearch" class="ios-input slim" placeholder="Termine suchen" aria-label="Termine suchen"><select id="calView" class="ios-input slim" aria-label="Ansicht"><option value="day">Tag</option><option value="week">Woche</option><option value="month">Monat</option><option value="list">Terminübersicht</option></select></div>{% endblock %}
+{% block topbar_search %}<div class="cal-bar"><button type="button" class="ios-btn ios-btn-sm" id="calToday" title="Heute (T)">Heute</button><button type="button" class="ios-btn-apps" id="calPrev" aria-label="Zurück" title="Zurück"><svg class="ic"><use href="#i-left"/></svg></button><button type="button" class="ios-btn-apps" id="calNext" aria-label="Weiter" title="Weiter"><svg class="ic"><use href="#i-right"/></svg></button><h1 id="calTitle">{{ month_name }} {{ year }}</h1>
+<input type="search" id="calSearch" class="ios-input slim" placeholder="Termine suchen" aria-label="Termine suchen"><select id="calView" class="ios-input slim" aria-label="Ansicht"><option value="day">Tag</option><option value="days">4 Tage</option><option value="week">Woche</option><option value="month">Monat</option><option value="year">Jahr</option><option value="list">Termine</option></select></div>{% endblock %}
 {% block content %}
 <div class="cal">
     <aside class="cal-side" id="calSide"><button type="button" class="cal-new" id="calNew"><svg class="ic"><use href="#i-plus"/></svg>Eintragen</button><div id="calMini"></div>
-        <div class="cal-own"><h2>Meine Kalender<button type="button" id="calAdd" aria-label="Kalender hinzufügen" title="Kalender hinzufügen"><svg class="ic"><use href="#i-plus"/></svg></button></h2><div id="calList"></div></div></aside>
+        <div class="cal-own"><h2>Meine Kalender<button type="button" id="calAdd" aria-label="Kalender hinzufügen" title="Kalender hinzufügen"><svg class="ic"><use href="#i-plus"/></svg></button></h2><div id="calList"></div></div>
+        <div class="cal-own"><h2>Weitere Kalender<button type="button" id="calSubscribe" aria-label="Externen Kalender einbinden" title="Externen Kalender einbinden"><svg class="ic"><use href="#i-plus"/></svg></button></h2><div id="calOther"></div></div>
+        <button type="button" class="ios-btn ios-btn-sm cal-import" id="calImport">Termine importieren</button></aside>
     <main class="cal-main" id="calMain">{% if not user.is_authenticated %}<div class="note-bar"><a href="{% url 'login' %}?next=/planner/">Melde dich an</a>, um deine Termine zu sehen und einzutragen.</div>{% endif %}<div class="cal-view" id="calBody"></div></main>
     <button type="button" class="cal-fab" id="calFab" aria-label="Termin eintragen"><svg class="ic"><use href="#i-plus"/></svg></button>
 </div>
+<div class="cal-pop" id="calPop" role="dialog" aria-label="Termin" hidden></div>
 <dialog class="cal-dialog" id="calDialog"><form id="calForm" novalidate>
     <input name="title" class="cal-title" placeholder="Titel hinzufügen" aria-label="Titel" maxlength="300" autocomplete="off">
     <p class="auth-error" id="calError" role="alert" hidden></p>
     <label class="check"><input type="checkbox" name="all_day"> Ganztägig</label>
     <div class="cal-times"><input type="date" name="d1" aria-label="Von, Datum"><input type="time" name="t1" aria-label="Von, Uhrzeit"><span>bis</span><input type="time" name="t2" aria-label="Bis, Uhrzeit"><input type="date" name="d2" aria-label="Bis, Datum"></div>
-    <div class="cal-field"><svg class="ic"><use href="#i-repeat"/></svg><select name="repeat" aria-label="Wiederholen"><option value="">Keine Wiederholung</option><option value="daily">Täglich</option><option value="weekly">Wöchentlich</option><option value="biweekly">Alle zwei Wochen</option><option value="monthly">Monatlich</option><option value="yearly">Jährlich</option></select><label id="calUntil">bis <input type="date" name="repeat_until"></label></div>
+    <div class="cal-field"><svg class="ic"><use href="#i-repeat"/></svg><select name="repeat" aria-label="Wiederholen"></select></div>
+    <div class="cal-sub" id="calCustom"><label>Alle <input type="number" name="interval" min="1" max="99" value="1" aria-label="Abstand"></label><select name="unit" aria-label="Einheit"></select><div class="cal-days" id="calDays"></div></div>
+    <div class="cal-sub" id="calEnds"><select name="ends" aria-label="Ende der Serie"><option value="">Endet nie</option><option value="until">Endet am</option><option value="count">Endet nach</option></select><input type="date" name="repeat_until" aria-label="Letzter Tag"><label id="calCount"><input type="number" name="count" min="1" max="999" aria-label="Anzahl"> Terminen</label></div>
+    <div class="cal-field"><svg class="ic"><use href="#i-bell"/></svg><select name="reminder" aria-label="Erinnerung"></select></div>
     <div class="cal-field"><svg class="ic"><use href="#i-map"/></svg><input name="location" placeholder="Ort" aria-label="Ort" maxlength="500"><a id="calMap" target="_blank" hidden>Karte</a></div>
     <div class="cal-field"><svg class="ic"><use href="#i-note"/></svg><textarea name="description" rows="3" placeholder="Beschreibung" aria-label="Beschreibung"></textarea></div>
-    <div class="cal-field"><svg class="ic"><use href="#i-calendar"/></svg><select name="calendar" aria-label="Kalender"></select><input type="color" name="color" class="color-in" aria-label="Farbe"></div>
-    <p class="hint" id="calSeries" hidden>Änderungen gelten für die ganze Serie.</p>
+    <div class="cal-field"><svg class="ic"><use href="#i-calendar"/></svg><select name="calendar" aria-label="Kalender"></select></div>
+    <div class="cal-colors" id="calColors"><input type="color" name="color" class="color-in" aria-label="Eigene Farbe" title="Eigene Farbe"></div>
     <div class="form-foot"><button class="ios-btn ios-btn-blue">Speichern</button><button type="button" class="ios-btn" id="calCancel">Abbrechen</button><button type="button" class="ios-btn ios-btn-red push" id="calDelete">Löschen</button></div>
 </form></dialog>
 {{ data|json_script:"cal-data" }}

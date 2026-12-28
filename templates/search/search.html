@@ -208,7 +208,7 @@
 </aside>
 {% endif %}{% endif %}
 </div>
-{% if query %}<footer class="serp-foot"><div>Deutschland</div><nav aria-label="Fußzeile"><a href="{% url 'my_profile' %}">Unternehmen eintragen</a><a href="{% url 'ads_home' %}">Werben mit JDS</a><a href="{% url 'developer' %}">Entwickler</a><a href="{% url 'insights_home' %}">Insights</a><a href="{% url 'imprint' %}">Impressum</a><a href="{% url 'privacy' %}">Datenschutz</a><a href="{% url 'terms' %}">Nutzungsbedingungen</a></nav></footer></div>
+{% if query %}<footer class="serp-foot"><div>Deutschland</div><nav aria-label="Fußzeile"><a href="{% url 'my_profile' %}">Unternehmen eintragen</a><a href="{% url 'ads_home' %}">Werben mit JDS</a><a href="{% url 'api_docs' %}">Developers</a><a href="{% url 'insights_home' %}">Insights</a><a href="{% url 'imprint' %}">Impressum</a><a href="{% url 'privacy' %}">Datenschutz</a><a href="{% url 'terms' %}">Nutzungsbedingungen</a></nav></footer></div>
 <dialog class="pic-view" id="picView"><button type="button" aria-label="Schließen"><svg class="ic"><use href="#i-x"/></svg></button><img alt="" referrerpolicy="no-referrer"><div><b></b><small></small><a class="ios-btn ios-btn-blue ios-btn-sm" rel="noopener">Seite öffnen</a></div></dialog>{% endif %}
 {% endblock %}
 {% block footer %}{% if not query %}{{ block.super }}{% endif %}{% endblock %}

@@ -1,0 +1,32 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>Mit JDS anmelden</h1><p class="dev-lead">{{ text }} Du bekommst Benutzername, Name und JDS-Mailadresse. Technisch ist es OAuth 2.0.</p><div class="dev-text">
+<h2>1. Website eintragen</h2><p>Trag deine Website in der <a href="{% url 'developer' %}#oauth">Konsole</a> ein. Du bekommst eine Client-ID und, wenn deine Website einen Server hat, ein Client-Secret.</p>
+<h2>2. Besucher zu JDS schicken</h2><p>Verlinke deinen Button auf diese Adresse. <code>state</code> ist ein zufälliger Wert, den du dir in der Sitzung merkst.</p>
+<pre>{{ oauth.authorization_endpoint }}
+  ?response_type=code
+  &amp;client_id=CLIENT_ID
+  &amp;redirect_uri=https://mein-shop.de/login/jds
+  &amp;scope=profile%20email
+  &amp;state=ZUFALLSWERT</pre>
+<h2>3. Code einlösen</h2><p>JDS schickt den Besucher mit <code>code</code> und <code>state</code> zurück. Prüfe, ob <code>state</code> stimmt, und tausche den Code auf deinem Server innerhalb von 2 Minuten ein:</p>
+<pre>curl {{ oauth.token_endpoint }} \
+  -u "CLIENT_ID:CLIENT_SECRET" \
+  -d grant_type=authorization_code \
+  -d code=CODE \
+  -d redirect_uri=https://mein-shop.de/login/jds</pre>
+<h2>4. Profil abrufen</h2><p>Erkenne Konten an <code>sub</code> wieder, der Wert ändert sich nie.</p>
+<pre>curl {{ oauth.userinfo_endpoint }} \
+  -H "Authorization: Bearer ACCESS_TOKEN"</pre>
+<pre>{
+  "sub": "42",
+  "preferred_username": "mia",
+  "name": "mia",
+  "email": "mia@jds-search.de",
+  "email_verified": true
+}</pre>
+<h2>Umfang und Dauer</h2><dl class="dev-list"><div><dt><code>profile</code></dt><dd>Benutzername und Anzeigename</dd></div><div><dt><code>email</code></dt><dd>JDS-Mailadresse</dd></div><div><dt><code>access_token</code></dt><dd>Gilt eine Stunde</dd></div><div><dt><code>refresh_token</code></dt><dd>Gilt 30 Tage und holt mit <code>grant_type=refresh_token</code> einen neuen Zugang</dd></div></dl>
+<h2>Fertige Beispiele</h2><ul><li><a href="{% url 'api_page' 'anmelden-server' %}">Anmeldung mit Server</a>: komplettes Programm in Python</li><li><a href="{% url 'api_page' 'anmelden-app' %}">Anmeldung ohne Server</a>: für Apps und reine Browser-Seiten, mit PKCE statt Client-Secret</li><li><a href="{% url 'api_page' 'tokens' %}">Tokens</a> erneuern und zurückgeben</li></ul>
+<h2>Button zum Kopieren</h2><p><span class="ios-btn ios-btn-blue">Mit JDS anmelden</span></p>
+<pre>&lt;a href="/login/jds/start" style="display:inline-block;padding:11px 22px;border-radius:99px;background:#1f63d6;color:#fff;font:600 15px system-ui;text-decoration:none"&gt;Mit JDS anmelden&lt;/a&gt;</pre>
+<p>Alle Adressen gibt es auch <a href="{% url 'oauth_metadata' %}">maschinenlesbar</a>. Viele OAuth-Bibliotheken richten sich damit selbst ein.</p>
+</div>{% endblock %}

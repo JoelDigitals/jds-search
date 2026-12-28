@@ -74,26 +74,28 @@ def news_ping(request):
 
 
 def developer_view(request):
-    from api.models import APIKey
-    api_keys = []
-    if request.user.is_authenticated:
-        api_keys = APIKey.objects.filter(user=request.user, is_active=True)
+    """Console of the developer portal: API keys and websites with "Mit JDS anmelden"."""
+    from api import docs
+    from api.models import APIKey, rights_from
 
+    context = {"menu": docs.menu(), "here": "konsole", "limit": docs.RATE_LIMIT_TEXT,
+               "fresh": APIKey(rights="mail:read calendar:read notes:read")}
+    if request.user.is_authenticated:
+        own = APIKey.objects.filter(user=request.user, is_active=True)
         if request.method == "POST":
             action = request.POST.get("action")
             if action == "create_key":
-                name = request.POST.get("key_name", "API Key")
-                key, key_hash, prefix = APIKey.generate()
-                APIKey.objects.create(user=request.user, name=name, key_hash=key_hash, prefix=prefix)
-                return render(request, "core/developer.html", {
-                    "api_keys": APIKey.objects.filter(user=request.user, is_active=True),
-                    "new_key": key,
-                    "new_prefix": prefix,
-                    **oauth.developer_context(request),
-                })
-            if action == "revoke_key" and request.POST.get("key_id", "").isdigit():
-                APIKey.objects.filter(user=request.user, pk=request.POST["key_id"]).update(is_active=False)
-                messages.success(request, "API-Key widerrufen.")
+                name = request.POST.get("key_name", "").strip()[:200] or "API-Schlüssel"
+                context["new_key"], key_hash, prefix = APIKey.generate()
+                APIKey.objects.create(user=request.user, name=name, key_hash=key_hash, prefix=prefix,
+                                      rights=rights_from(request.POST))
+            elif action == "set_rights" and request.POST.get("key_id", "").isdigit():
+                own.filter(pk=request.POST["key_id"]).update(rights=rights_from(request.POST))
+                messages.success(request, "Rechte gespeichert.")
                 return redirect("developer")
-
-    return render(request, "core/developer.html", {"api_keys": api_keys, **oauth.developer_context(request)})
+            elif action == "revoke_key" and request.POST.get("key_id", "").isdigit():
+                own.filter(pk=request.POST["key_id"]).update(is_active=False)
+                messages.success(request, "API-Schlüssel widerrufen.")
+                return redirect("developer")
+        context["api_keys"] = own.order_by("-created_at")
+    return render(request, "core/developer.html", {**context, **oauth.developer_context(request)})

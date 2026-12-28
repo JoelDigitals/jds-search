@@ -76,7 +76,9 @@ class Router(private val context: Context, private val folder: File, private val
                 val (from, type, exit) = turn; val to = if (n + 1 < turns.size) turns[n + 1].first else from
                 val road = if (from < to) roadAfter(lat, lng, sum, from, to, if (type == 26) 70.0 else 30.0) else ""; val part = (sum[to] - sum[from]) / 1000
                 if (road.isNotEmpty()) roads[road] = (roads[road] ?: 0.0) + part
-                steps.put(JSONObject().put("type", type).put("road", road).put("toward", "").put("exit", "").put("count", exit).put("at", base + from).put("end", base + to).put("length", part).put("time", at(to) - at(from)))
+                // Where the roundabout ends; the step itself goes on to the next turn.
+                var out = from; if (type == 26) while (out < to && " junction=roundabout " in " " + AppRoute.way(nodes[out + 1]) + " ") out++
+                steps.put(JSONObject().put("type", type).put("road", road).put("toward", "").put("exit", "").put("count", exit).put("at", base + from).put("end", base + to).put("out", if (out > from) base + out else JSONObject.NULL).put("length", part).put("time", at(to) - at(from)))
             }
             time += at(nodes.size - 1); length += sum.last() / 1000; ends.put(base + nodes.size - 1)
         }

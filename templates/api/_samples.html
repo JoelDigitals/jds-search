@@ -1,0 +1,2 @@
+<div class="dev-code"><div class="dev-tabs" role="group" aria-label="Sprache">{% for lang, code in samples %}<button type="button" data-lang="{{ lang }}" aria-pressed="{% if forloop.first %}true{% else %}false{% endif %}">{{ lang }}</button>{% endfor %}</div>
+{% for lang, code in samples %}<pre data-lang="{{ lang }}"{% if not forloop.first %} hidden{% endif %}>{{ code }}</pre>{% endfor %}</div>

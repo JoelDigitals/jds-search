@@ -1,0 +1,27 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>Search Console</h1><p class="dev-lead">{{ text }}</p><div class="dev-text">
+<h2>1. Domain bestätigen</h2><p>Trag deine Domain in der <a href="{% url 'console_home' %}">Search Console</a> ein und zeig auf eine von drei Arten, dass sie dir gehört:</p>
+<dl class="dev-list"><div><dt>DNS-Eintrag</dt><dd>Ein TXT-Eintrag beim Anbieter deiner Domain</dd></div><div><dt>Meta-Tag</dt><dd>Eine Zeile im <code>&lt;head&gt;</code> der Startseite</dd></div><div><dt>Datei</dt><dd>Eine kleine Datei im Hauptverzeichnis der Website</dd></div></dl>
+<p>Den genauen Wert zeigt dir die Search Console.</p>
+<h2>2. Sitemap einreichen</h2><p>Eine Sitemap nennt JDS alle Seiten. Die kleinste gültige Sitemap sieht so aus:</p>
+<pre>{% filter force_escape %}<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://meine-domain.de/</loc>
+    <lastmod>2026-12-28</lastmod>
+  </url>
+</urlset>{% endfilter %}</pre>
+<p>Pro Durchgang liest JDS bis zu 100 Seiten, neue zuerst. Sitemaps aus deiner <code>robots.txt</code> werden auch ohne Einreichen gefunden:</p>
+<pre>Sitemap: https://meine-domain.de/sitemap.xml</pre>
+<h2>3. Seiten gut beschreiben</h2><p>Titel, Beschreibung, Sprache und Vorschaubild bestimmen, wie dein Treffer aussieht:</p>
+<pre>{% filter force_escape %}<html lang="de">
+<head>
+  <title>Fahrrad reparieren in Neustadt – Radhaus</title>
+  <meta name="description" content="Reparatur ohne Termin, meist am selben Tag fertig.">
+  <meta property="og:image" content="https://meine-domain.de/werkstatt.jpg">
+</head>{% endfilter %}</pre>
+<p>Unter „Verbesserungen“ siehst du, auf welchen Seiten etwas davon fehlt.</p>
+<h2>Seiten aus der Suche heraushalten</h2><p>JDS beachtet <code>robots.txt</code> und <code>noindex</code>:</p>
+<pre>{% filter force_escape %}<meta name="robots" content="noindex">{% endfilter %}</pre>
+<p>Lies die Seite danach mit der URL-Prüfung neu ein. Sperre sie nicht zugleich in der <code>robots.txt</code>, sonst kann JDS das <code>noindex</code> nicht sehen.</p>
+</div>{% endblock %}

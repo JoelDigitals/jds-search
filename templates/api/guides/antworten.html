@@ -1,0 +1,28 @@
+{% extends "api/base.html" %}{% block docs %}
+<h1>Format der Antworten</h1><p class="dev-lead">{{ text }}</p><div class="dev-text">
+<h2>Grundregeln</h2><p>Alle Adressen beginnen mit <code>{{ site_url }}/api/v1/</code> und enden mit einem Schrägstrich. Die Antwort ist immer JSON in UTF-8, Umlaute stehen direkt im Text.</p>
+<h2>Datentypen</h2><dl class="dev-list"><div><dt>Zeitpunkte</dt><dd>ISO 8601, zum Beispiel <code>2026-12-27T16:02:11.120Z</code>. Das <code>Z</code> steht für UTC. Termine kommen in deutscher Zeit, zum Beispiel <code>2027-01-11T09:30:00+01:00</code>.</dd></div>
+<div><dt>Preise</dt><dd>Text wie <code>"49.00"</code>, damit beim Umwandeln keine Cent verloren gehen. Rechne in Python mit <code>Decimal</code>.</dd></div>
+<div><dt>Leere Werte</dt><dd><code>null</code> oder ein leerer Text. Rechne bei Kategorie, Ort und Beschreibung damit.</dd></div>
+<div><dt><code>id</code></dt><dd>Eine Zahl, die innerhalb einer Liste eindeutig ist.</dd></div></dl>
+<h2>Weitere Seiten abrufen</h2><p>Die Suche liefert höchstens 50 Treffer auf einmal. Mit <code>page</code> blätterst du weiter, <code>total</code> nennt die Zahl aller Treffer. So holst du die ersten 200:</p>
+<pre>import requests
+
+hits, page = [], 1
+while len(hits) &lt; 200:
+    answer = requests.get(
+        "{{ site_url }}/api/v1/search/",
+        params={"q": "kaffee", "limit": 50, "page": page},
+        timeout=10,
+    )
+    answer.raise_for_status()
+    results = answer.json()["results"]
+    if not results:
+        break
+    hits += results
+    page += 1
+
+print(len(hits), "Treffer")</pre>
+<p>Mail, Notizen, Marktplatz und Kalender liefern 50 Einträge pro Seite und nennen <code>count</code>, <code>page</code> und <code>total</code>. Rufst du Termine mit <code>from</code> und <code>to</code> ab, kommen alle auf einmal.</p>
+<h2>Neue Felder</h2><p>Übergehe Felder, die du nicht kennst. So läuft dein Programm weiter, wenn eine Antwort später mehr enthält.</p>
+</div>{% endblock %}
