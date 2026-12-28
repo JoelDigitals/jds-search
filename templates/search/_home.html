@@ -1,7 +1,7 @@
 <section class="home">
     <h1 class="home-logo brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-jds"/></svg></span>JDS Search</h1>
     <div class="serp-search-wrap">
-        <form method="GET" action="{% url 'search_home' %}" id="serpForm" autocomplete="off"><div class="home-bar">
+        <form method="GET" action="{% url 'search_home' %}" id="serpForm" autocomplete="off"><div class="home-bar">{# Enter uses the first submit button, so this one has to come before "KI-Modus" #}<button type="submit" hidden tabindex="-1" aria-hidden="true"></button>
             <svg class="ic"><use href="#i-search"/></svg><input type="text" name="q" id="serpInput" autofocus autocomplete="off" autocapitalize="off" aria-label="Suchen">
             <button type="button" class="serp-go" id="serpClear" aria-label="Löschen" hidden><svg class="ic"><use href="#i-x"/></svg></button>
             <button type="button" class="serp-go" id="serpMic" aria-label="Spracheingabe" title="Spracheingabe" hidden><svg class="ic"><use href="#i-mic"/></svg></button>

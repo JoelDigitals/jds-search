@@ -46,7 +46,7 @@
     if (at >= items.length) at = -1; else if (at < -1) at = items.length - 1;
     input.value = at < 0 ? typed : items[at].text; mark();
   });
-  form.addEventListener('submit', function (e) { if (!input.value.trim()) { e.preventDefault(); input.focus(); } });
+  form.addEventListener('submit', function (e) { if (!input.value.trim() && !(e.submitter && e.submitter.hasAttribute('formaction'))) { e.preventDefault(); input.focus(); } });
   document.addEventListener('keydown', function (e) {
     if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
     e.preventDefault(); input.focus(); input.select();

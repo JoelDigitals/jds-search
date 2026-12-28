@@ -383,6 +383,12 @@ class GoogleLikeTests(TestCase):
         self.assertRedirects(self.client.get(url, headers={"Sec-Fetch-Site": "same-origin"}), "https://a.de/x", fetch_redirect_response=False)
         self.assertEqual(self.client.get(url, headers={"Sec-Fetch-Site": "cross-site"}).status_code, 200)
 
+    def test_enter_starts_the_search(self):
+        for url in ("/", "/search/"):
+            with self.subTest(url):
+                first = self.client.get(url).content.decode().split('id="serpForm"')[1].split('type="submit"')[1]
+                self.assertNotIn("formaction", first.split(">")[0])
+
     def test_calculator_and_units(self):
         for query, value in {
             "12*7": "84", "1.234,5 + 1": "1.235,5", "was ist 2 hoch 10": "1.024", "10 / 4": "2,5", "20 % von 80": "16", "3 x 4": "12",
