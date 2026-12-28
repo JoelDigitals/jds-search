@@ -22,6 +22,11 @@ def keep_awake():
             pass  # next try in ten minutes
 
 
-threading.Thread(target=warm_up, daemon=True).start()
+loading = threading.Thread(target=warm_up, daemon=True)
+loading.start()
+if os.environ.get("RENDER"):
+    # gunicorn copies this process for the visitors (preload_app), so the search data must be here by then.
+    # Render sends visitors to the old version until this one is ready.
+    loading.join(timeout=60)
 if settings.KEEP_AWAKE_URL:
     threading.Thread(target=keep_awake, daemon=True).start()
