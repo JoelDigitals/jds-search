@@ -418,26 +418,40 @@
       r.line = r.line.concat(r.line.length ? shape.slice(1) : shape); r.ends.push(r.line.length - 1);
       leg.maneuvers.forEach(function (m) {
         (m.street_names || []).slice(0, 1).forEach(function (n) { roads[n] = (roads[n] || 0) + m.length; });
-        r.steps.push({ type: m.type, road: (m.street_names || [])[0] || '', toward: sign(m, 'exit_toward_elements') || sign(m, 'exit_branch_elements'), exit: sign(m, 'exit_number_elements'), count: m.roundabout_exit_count, at: base + m.begin_shape_index, end: base + m.end_shape_index, length: m.length, time: m.time });
+        r.steps.push({ type: m.type, road: (m.street_names || [])[0] || '', toward: sign(m, 'exit_toward_elements') || sign(m, 'exit_branch_elements'), exit: sign(m, 'exit_number_elements'), count: m.roundabout_exit_count, lanes: (m.lanes || []).some(function (l) { return l.active; }) ? m.lanes : null, at: base + m.begin_shape_index, end: base + m.end_shape_index, length: m.length, time: m.time });
       });
     });
     r.via = Object.keys(roads).sort(function (a, b) { return roads[b] - roads[a]; }).slice(0, 2).join(', ');
     if (t.summary.has_toll) r.notes.push('Maut'); if (t.summary.has_ferry) r.notes.push('Fähre');
     return r;
   }
+  /* On the continent every roundabout is entered to the right, however the road bends before it. */
+  function rightHand(p) { return p[0] > 36 && p[0] < 72 && p[1] > 1.45 && p[1] < 45; }
+  /* How a roundabout is left, seen from the way in: 0 is straight on, 90 to the right. */
+  function rings(r) {
+    function walk(i, step) { var from = i, sum = 0; while (r.line[i + step] && sum < 30) { sum += meters(r.line[i], r.line[i + step]); i += step; } return i === from ? null : step < 0 ? bearing(r.line[i], r.line[from]) : bearing(r.line[from], r.line[i]); }
+    r.steps.forEach(function (s, i) {
+      if (s.type !== 26) return;
+      var out = r.steps[i + 1] && r.steps[i + 1].type === 27 ? r.steps[i + 1] : null, a = walk(s.at, -1), b = walk(out ? out.at : s.end, 1);
+      if (a === null || b === null) return;
+      var first = r.line[s.at + 1] ? toward(0, bearing(r.line[s.at], r.line[s.at + 1]) - a, 1) : 0;
+      s.ring = { turn: Math.round(toward(0, b - a, 1)), left: first < -20 && !rightHand(r.line[s.at]), count: s.count || 1 }; if (out) out.ring = s.ring;
+    });
+    return r;
+  }
   function askRoute(stops, alternatives) {
     var mode = MODES.filter(function (m) { return m[0] === trip.mode; })[0][3], options = { use_ferry: avoid.ferry ? 0 : 0.5 };
     if (mode === 'auto') { if (avoid.highway) options.use_highways = 0; if (avoid.toll) options.use_tolls = 0; }
-    var ask = { locations: stops.map(function (p) { return { lat: +p.lat.toFixed(6), lon: +p.lng.toFixed(6) }; }), costing: mode, costing_options: {}, language: 'de-DE', units: 'kilometers' };
+    var ask = { locations: stops.map(function (p) { return { lat: +p.lat.toFixed(6), lon: +p.lng.toFixed(6) }; }), costing: mode, costing_options: {}, language: 'de-DE', units: 'kilometers', turn_lanes: mode === 'auto' };
     ask.costing_options[mode] = options;
     if (alternatives && stops.length === 2) ask.alternates = 2;
     return either(function (wait) {
       return getJSON(ROUTING + '?json=' + encodeURIComponent(JSON.stringify(ask)), null, wait).then(function (d) {
-        return [d.trip].concat((d.alternates || []).map(function (a) { return a.trip; })).map(readTrip);
+        return [d.trip].concat((d.alternates || []).map(function (a) { return a.trip; })).map(readTrip).map(rings);
       });
     }, function () {
       return offline('route', { mode: trip.mode, points: stops.map(function (p) { return p.lat.toFixed(6) + ',' + p.lng.toFixed(6); }).join(';'), avoid: Object.keys(avoid).filter(function (k) { return avoid[k]; }).join(','), alternatives: alternatives && stops.length === 2 ? 1 : 0 })
-        .then(function (d) { return d.routes.map(function (r) { r.offline = true; return r; }); });
+        .then(function (d) { return d.routes.map(function (r) { r.offline = true; return rings(r); }); });
     });
   }
   function calculate() {
@@ -536,7 +550,31 @@
     var bahn = 'https://www.bahn.de/buchung/fahrplan/suche#sts=true&so=' + encodeURIComponent(name(a)) + '&zo=' + encodeURIComponent(name(b));
     out.innerHTML = '<p class="mp-text">' + (note || 'Die Fahrplanauskunft ist hier noch nicht eingerichtet. Diese Seiten kennen die Verbindung:') + '</p><a class="ios-btn ios-btn-blue mp-wide" target="_blank" rel="noopener noreferrer" href="' + esc(google) + '">Verbindung in Google Maps</a><a class="ios-btn mp-wide" target="_blank" rel="noopener noreferrer" href="' + esc(bahn) + '">Verbindung bei bahn.de</a>';
   }
-  function arrow(type) {
+  function drawn(paths, className) { return '<svg class="' + className + '" viewBox="0 0 24 24">' + paths + '</svg>'; }
+  /* The way through a roundabout: against the clock, with the exit where it really is. */
+  function ringArrow(g) {
+    var turn = g.left ? -g.turn : g.turn, side = g.left ? -1 : 1;
+    if (turn > 150 && g.count > 1) turn -= 360;
+    turn = Math.max(-145, Math.min(145, turn));
+    function at(deg, r) { var a = deg * Math.PI / 180; return (12 + side * r * Math.sin(a)).toFixed(2) + ' ' + (11.5 - r * Math.cos(a)).toFixed(2); }
+    function wing(way) { var a = turn * Math.PI / 180, x = 10.5 * Math.sin(a), y = -10.5 * Math.cos(a), b = a + Math.PI + way * .75; return (12 + side * (x + 3.6 * Math.sin(b))).toFixed(2) + ' ' + (11.5 + y - 3.6 * Math.cos(b)).toFixed(2); }
+    return drawn('<circle cx="12" cy="11.5" r="4.8" opacity=".35"/><path d="M12 23v-6.700A4.800 4.800 0 ' + (180 - turn > 180 ? 1 : 0) + ' ' + (g.left ? 1 : 0) + ' ' + at(turn, 4.8) + 'L' + at(turn, 10.5) + 'M' + wing(1) + 'L' + at(turn, 10.5) + 'L' + wing(-1) + '"/>', 'turn');
+  }
+  /* One arrow for each lane. The bits are those of Valhalla; the lanes to use are bright, the others pale. */
+  var LANES = [[256, 'M15 21V10a4 4 0 00-8 0v7M4 14l3 3 3-3'], [4, 'M14 21V8l-8 8M6 10v6h6'], [8, 'M14 21v-8a3 3 0 00-3-3H5M8 7l-3 3 3 3'], [16, 'M13 21v-6L7 8M7 13V8h5'], [2, 'M12 21V4M8.500 7.500L12 4l3.500 3.500'], [32, 'M11 21v-6l6-7M12 8h5v5'], [64, 'M10 21v-8a3 3 0 013-3h6M16 7l3 3-3 3'], [128, 'M10 21V8l8 8M18 10v6h-6'], [512, 'M14 21v-6L8 8M8 13V8h5'], [1024, 'M10 21v-6l6-7M11 8h5v5']];
+  function laneRow(lanes) {
+    return lanes.map(function (l) {
+      var all = l.directions & 2046 || 2, use = l.active || 0;
+      return '<i' + (use ? ' class="on"' : '') + '>' + drawn(LANES.filter(function (p) { return (all | use) & p[0]; }).sort(function (a, b) { return (use & a[0] ? 1 : 0) - (use & b[0] ? 1 : 0); }).map(function (p) { return '<path d="' + p[1] + '"' + (use & p[0] ? ' class="use"' : '') + '/>'; }).join(''), 'lane') + '</i>';
+    }).join('');
+  }
+  function laneText(lanes) {
+    var use = lanes.map(function (l, i) { return l.active ? i + 1 : 0; }).filter(Boolean);
+    return lanes.length + (lanes.length === 1 ? ' Spur' : ' Spuren') + ', nimm von links gezählt Spur ' + use.join(' oder ');
+  }
+  function arrow(s) {
+    if (s.ring) return ringArrow(s.ring);
+    var type = s.type;
     var right = { 9: 1, 10: 2, 11: 3, 12: 4, 18: 1, 20: 1, 23: 1, 37: 1 }[type], left = { 16: 1, 15: 2, 14: 3, 13: 4, 19: 1, 21: 1, 24: 1, 38: 1 }[type];
     var path = type >= 4 && type <= 6 ? 'M6 21V4h12l-3 4.500 3 4.500H6' : type === 26 ? 'M12 21v-5M12 16a5 5 0 110-10 5 5 0 014.500 7M20 11.500L16.300 13.200 14.600 9.500' : type === 28 ? 'M4 14h16l-2.500 5h-11zM8 14V8h8v6M12 8V4' :
       ['M12 21V4M6 10l6-6 6 6', 'M7 21v-6l9-9M9 5h8v8', 'M6 21v-8a3 3 0 013-3h11M15 5l5 5-5 5', 'M6 21V6l11 11M17 9v8H9', 'M17 21V9a5 5 0 00-10 0v9M3 14l4 4 4-4'][right || left || 0];
@@ -562,7 +600,7 @@
     $('rOut').innerHTML = routes.map(function (r, i) {
       return '<button class="mp-option' + (i === chosen ? ' on' : '') + '" data-r="' + i + '"><b' + (r.delay ? ' class="slow"' : '') + '>' + time(lasts(r)) + '</b><span>' + dist(r.length) + '</span><small>' + esc([r.via && 'über ' + r.via, 'Ankunft ' + clock(lasts(r))].concat(r.notes).filter(Boolean).join(' · ')) + '</small>' + (r.delay ? '<em>davon ' + r.delay + ' Min. durch Verkehr</em>' : '') + '</button>';
     }).join('') + hazardList(routes[chosen]) + '<div class="mp-go"><button class="ios-btn ios-btn-blue" data-do="nav">' + svg('route') + 'Navigation starten</button><button class="ios-btn" data-do="shareroute">' + svg('share') + 'Teilen</button></div><div class="mp-voices" id="rVoice" role="radiogroup" aria-label="Stimme der Ansagen"></div>' +
-      '<ol class="mp-steps">' + routes[chosen].steps.map(function (s, i) { return '<li><button data-s="' + i + '"><i>' + arrow(s.type) + '</i><span>' + esc(shown(s).what) + (shown(s).where ? '<small>' + esc(shown(s).where) + '</small>' : '') + '</span>' + (s.length ? '<small>' + dist(s.length) + '</small>' : '') + '</button></li>'; }).join('') + '</ol><p class="mp-text"><small>Verkehrsmeldungen: Autobahn GmbH (nur Autobahnen) und Nutzer von JDS Maps, ohne Gewähr. Tempolimits aus OpenStreetMap, sie können fehlen oder veraltet sein. Achte auf die Schilder vor Ort. Routen: Valhalla/FOSSGIS mit Daten von OpenStreetMap.</small></p>';
+      '<ol class="mp-steps">' + routes[chosen].steps.map(function (s, i) { return '<li><button data-s="' + i + '"><i>' + arrow(s) + '</i><span>' + esc(shown(s).what) + (shown(s).where ? '<small>' + esc(shown(s).where) + '</small>' : '') + '</span>' + (s.length ? '<small>' + dist(s.length) + '</small>' : '') + '</button></li>'; }).join('') + '</ol><p class="mp-text"><small>Verkehrsmeldungen: Autobahn GmbH (nur Autobahnen) und Nutzer von JDS Maps, ohne Gewähr. Tempolimits aus OpenStreetMap, sie können fehlen oder veraltet sein. Achte auf die Schilder vor Ort. Routen: Valhalla/FOSSGIS mit Daten von OpenStreetMap.</small></p>';
     drawVoice(); autoVoice();
     if (!nav && !routes[0].asked) { var set = routes; set[0].asked = true; checkRoutes(set).then(function () {
       if (routes !== set || nav || !$('rOut') || !set[0].hazards) return;
@@ -670,14 +708,15 @@
   function audio() { sound = sound || new (window.AudioContext || window.webkitAudioContext)(); if (sound.state === 'suspended') sound.resume(); return sound; }
   function hush() { turnOf++; if (APP) APP.hush(); if (playing) { try { playing.stop(); } catch (e) {} playing = null; } if (window.speechSynthesis) speechSynthesis.cancel(); }
   function prepareSpeech(texts) { if (voice.on && natural() && !mute) texts.filter(Boolean).forEach(clip); }
-  function speak(text, patience) {
+  /* wanted: asked again just before it is heard, whether the sentence is still true. */
+  function speak(text, patience, wanted) {
     if (mute || !text) return;
     hush(); var turn = turnOf; if (nav) nav.said = Date.now();
     if (!natural()) { speakSystem(text); return; }
     /* A direction that comes too late is useless, so it is left out. */
     var late = setTimeout(function () { if (turn === turnOf) turnOf++; }, Math.max(6000, patience || 0));
     clip(text).then(function (buffer) {
-      clearTimeout(late); if (turn !== turnOf) return;
+      clearTimeout(late); if (turn !== turnOf || (wanted && !wanted())) return;
       playing = audio().createBufferSource(); playing.buffer = buffer; playing.connect(sound.destination);
       if (APP && APP.duck) { APP.duck(true); playing.onended = function () { if (turn === turnOf) APP.duck(false); }; }
       playing.start();
@@ -816,6 +855,7 @@
   }
   /* The disturbance with its place on the route, or null when it is elsewhere or in the other direction. */
   function onRoute(r, h) {
+    if (gone[h.id]) return null;
     if (h.minor) return null;
     if (h.line && h.line.length > 1) {
       var hits = [0, .2, .4, .6, .8, 1].map(function (t) { return locateOn(r, h.line[Math.round(t * (h.line.length - 1))]); }).filter(function (s) { return s.away < 45; });
@@ -876,17 +916,25 @@
   }
   function sendReport(kind, at, heading) {
     post(REPORTS, { kind: kind, lat: at[0].toFixed(5), lng: at[1].toFixed(5), heading: heading == null ? null : Math.round((heading + 360) % 360) }).then(function (d) {
-      mine[d.report.id] = true; toast('Danke! ' + KINDS[kind][0] + ' ist gemeldet.'); map.closePopup(); showHazards(1);
+      mine[d.report.id] = Date.now() + 300000; if (nav) checkRoutes([nav.route]).then(drawDrive); toast('Danke! ' + KINDS[kind][0] + ' ist gemeldet.'); map.closePopup(); showHazards(1);
       if (!nav && routes.length) checkRoutes(routes).then(function () { if (!nav && routes.length) drawRoute(); });
     }).catch(function (e) { toast(e.message || 'Die Meldung konnte nicht gesendet werden.'); });
   }
   function sendVote(id, there) {
-    mine[id] = true;
+    mine[id] = Date.now() + 3600000;
     post(REPORTS + id + '/', { there: there ? 1 : 0 }).then(function () { toast('Danke für die Rückmeldung!'); showHazards(1); }, function () { toast('Diese Meldung gibt es nicht mehr.'); showHazards(1); });
   }
   document.addEventListener('click', function (e) {
     var b = e.target.closest('[data-vote]'); if (!b) return;
-    map.closePopup(); $('navAsk').hidden = true; sendVote(b.dataset.id, b.dataset.vote === '1');
+    var id = b.dataset.id, there = b.dataset.vote === '1';
+    map.closePopup(); $('navAsk').hidden = true;
+    if (!there) {
+      gone[id] = true;
+      [nav && nav.route].concat(routes).forEach(function (r) { if (r && r.hazards) r.hazards = r.hazards.filter(function (h) { return String(h.id) !== id; }); });
+      if (nav) drawDrive();
+    }
+    /* Official messages belong to the Autobahn GmbH: "no" hides them on this device only. */
+    if (b.dataset.official) toast(there ? 'Danke für die Rückmeldung!' : 'Danke! Die Meldung wird dir nicht mehr angezeigt.'); else sendVote(id, there);
   });
 
   /* During the drive: warn in time, and ask afterwards whether it is still there. */
@@ -896,7 +944,8 @@
     list.forEach(function (h) {
       var d = h.done - nav.done;
       if (h.until + 60 > nav.done && d < lead * 1.5 && !next && (h.kind !== 'roadwork' || d < 1000)) next = h;
-      if (!h.official && !mine[h.id] && d < -60 && d > -600) { mine[h.id] = true; ask(h); }
+      var past = nav.done - h.until;
+      if ((!h.official || h.kind !== 'roadwork') && past > -40 && past < 800 && $('navAsk').hidden && !(mine[h.id] > Date.now())) { mine[h.id] = Date.now() + 1800000; ask(h, turn); }
     });
     var chip = $('navAhead'), d = next ? next.done - nav.done : 0;
     chip.hidden = !next;
@@ -911,10 +960,12 @@
     nav.warned[next.id] = true;
     if (d > 100) speak(d > lead * .8 ? text : 'Achtung, in ' + far(Math.max(100, Math.round(d / 100) * 100)) + ' ' + aheadText(next) + '.', 6000);
   }
-  function ask(h) {
-    var box = $('navAsk'); box.hidden = false;
-    box.innerHTML = '<b>' + KINDS[h.kind][0] + ' noch da?</b><button data-vote="1" data-id="' + h.id + '">Ja</button><button data-vote="0" data-id="' + h.id + '">Nein</button>';
-    clearTimeout(ask.timer); ask.timer = setTimeout(function () { box.hidden = true; }, 15000);
+  var STILL = { jam: 'Ist der Stau noch da?', accident: 'Ist der Unfall noch da?', closure: 'Ist hier noch gesperrt?', roadwork: 'Ist die Baustelle noch da?', hazard: 'Ist die Gefahrenstelle noch da?', weather: 'Ist es hier noch glatt oder neblig?' }, gone = {};
+  function ask(h, turn) {
+    var box = $('navAsk'), data = '" data-id="' + esc(h.id) + (h.official ? '" data-official="1' : '') + '">'; box.hidden = false;
+    box.innerHTML = '<b>' + STILL[h.kind] + '</b><button data-vote="1' + data + 'Ja</button><button data-vote="0' + data + 'Nein</button>';
+    clearTimeout(ask.timer); ask.timer = setTimeout(function () { box.hidden = true; }, 20000);
+    if (Date.now() - nav.said > 5000 && turn > Math.max(150, nav.speed * 12)) speak(STILL[h.kind], 5000, function () { return !box.hidden; });
   }
 
   /* --- navigation: follows the position, speaks and finds a new route when leaving it --- */
@@ -955,15 +1006,42 @@
       return part('jam', [pointAt(h.done)].concat(nav.route.line.slice(segment(h.done) + 1, segment(h.until) + 1), [pointAt(h.until)]));
     })) };
   }
+  /* White arrows on the route, only for real turns, not for keeping left or right: the next one, and the one after it when it follows at once. */
+  function turnData() {
+    var steps = nav.route.steps, total = nav.sum[nav.sum.length - 1], list = [], before = 0;
+    for (var i = Math.max(1, nav.step); i < steps.length && list.length < 4; i++) {
+      var s = steps[i], from = nav.sum[s.at];
+      if (list.length && from - before > 120) break;
+      if (s.type < 9 || [17, 22, 23, 24, 25, 27, 28, 29, 37, 38].indexOf(s.type) >= 0) { if (s.type !== 27) before = from; continue; }
+      var out = s.type === 26 && steps[i + 1] && steps[i + 1].type === 27 ? steps[i + 1] : null, to = nav.sum[out ? out.at : s.type === 26 ? s.end : s.at];
+      var wide = s.type >= 18 && s.type !== 26 ? 2.5 : 1, next = steps[i + (out ? 2 : 1)], gap = next ? nav.sum[next.at] - to : total - to;
+      var a = Math.max(before, from - 24 * wide), b = Math.min(total, to + Math.min(30 * wide, Math.max(8, gap * .6)));
+      var line = [pointAt(a)].concat(nav.route.line.slice(segment(a) + 1, segment(b) + 1), [pointAt(b)]).map(function (p) { return [p[1], p[0]]; });
+      list.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line } },
+        { type: 'Feature', properties: { turn: bearing(pointAt(Math.max(a, b - 6)), pointAt(b)) }, geometry: { type: 'Point', coordinates: line[line.length - 1] } });
+      before = b;
+    }
+    return { type: 'FeatureCollection', features: list };
+  }
+  function drawTurns() { var source = nav && nav.ready && nav.view.getSource('turns'); if (source) source.setData(turnData()); }
+  function arrowHead() {
+    var c = document.createElement('canvas'), x = c.getContext('2d'); c.width = c.height = 64;
+    x.beginPath(); x.moveTo(32, 6); x.lineTo(58, 50); x.lineTo(32, 40); x.lineTo(6, 50); x.closePath();
+    x.lineJoin = 'round'; x.lineWidth = 9; x.strokeStyle = '#123f94'; x.stroke(); x.fillStyle = '#fff'; x.fill();
+    return x.getImageData(0, 0, 64, 64);
+  }
   function driveStyle() {
     var style, name = store.get('jds-maps-layer', 'map'), o = LAYERS[name] && LAYERS[name].options;
     if (name === 'map' || !o) style = window.JDSMapStyle(isDark());
     else style = { version: 8, sources: { picture: { type: 'raster', tiles: [LAYERS[name]._url.replace('{s}', 'a')], tileSize: 256, maxzoom: o.maxNativeZoom, attribution: o.attribution } }, layers: [{ id: 'picture', type: 'raster', source: 'picture' }] };
     function line(id, kind, color, thin, thick) { return { id: id, type: 'line', source: 'drive', filter: ['==', ['get', 'kind'], kind], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, thin, 18, thick] } }; }
+    function stroke(id, color, thin, thick) { return { id: id, type: 'line', source: 'turns', minzoom: 13, filter: ['==', ['geometry-type'], 'LineString'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': ['interpolate', ['linear'], ['zoom'], 14, thin, 18, thick] } }; }
+    style.sources.turns = { type: 'geojson', data: turnData() };
     style.sources.drive = { type: 'geojson', data: driveData() };
     /* Below the names, so that they stay readable. */
     var first = style.layers.findIndex(function (l) { return l.type === 'symbol'; });
-    style.layers.splice(first < 0 ? style.layers.length : first, 0, line('drive-edge', 'route', '#1f63d6', 7, 20), line('drive-line', 'route', '#4c8dff', 4, 14), line('drive-jam', 'jam', '#d93025', 4, 14));
+    style.layers.splice(first < 0 ? style.layers.length : first, 0, line('drive-edge', 'route', '#1f63d6', 7, 20), line('drive-line', 'route', '#4c8dff', 4, 14), line('drive-jam', 'jam', '#d93025', 4, 14),
+      stroke('turn-edge', '#123f94', 5, 13), { id: 'turn-head', type: 'symbol', source: 'turns', minzoom: 13, filter: ['==', ['geometry-type'], 'Point'], layout: { 'icon-image': 'jds-head', 'icon-size': ['interpolate', ['linear'], ['zoom'], 14, .24, 18, .56], 'icon-rotate': ['get', 'turn'], 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true } }, stroke('turn-line', '#fff', 3, 8));
     return style;
   }
   function openDrive() {
@@ -976,6 +1054,7 @@
     nav.box = box; nav.pins = [];
     var arrow = document.createElement('div'); arrow.className = 'mp-me'; arrow.innerHTML = '<b></b>';
     nav.arrow = new maplibregl.Marker({ element: arrow, rotationAlignment: 'map', pitchAlignment: 'map', subpixelPositioning: true });
+    nav.view.on('styleimagemissing', function (e) { if (e.id === 'jds-head' && !mine.view.hasImage(e.id)) mine.view.addImage(e.id, arrowHead(), { pixelRatio: 1 }); });
     nav.view.on('load', function () { if (nav === mine) { nav.ready = true; drawDrive(); } });
     /* The sources stay behind the (i) after a few seconds. */
     setTimeout(function () { var note = box.querySelector('.maplibregl-compact-show'); if (note) { note.classList.remove('maplibregl-compact-show'); note.removeAttribute('open'); } }, 6000);
@@ -997,6 +1076,7 @@
   function drawDrive() {
     if (!nav || !nav.ready) return;
     var source = nav.view.getSource('drive'); if (source) source.setData(driveData());
+    drawTurns();
     nav.pins.forEach(function (m) { m.remove(); }); nav.pins = [];
     function put(p, shape, anchor) { var el = document.createElement('div'); el.className = shape.options.className; el.innerHTML = shape.options.html; el.style.width = shape.options.iconSize[0] + 'px'; el.style.height = shape.options.iconSize[1] + 'px'; nav.pins.push(new maplibregl.Marker({ element: el, anchor: anchor }).setLngLat([p.lng, p.lat]).addTo(nav.view)); }
     nav.rest.forEach(function (p) { put(p, icon('main'), 'bottom'); });
@@ -1097,7 +1177,7 @@
     if (APP) APP.navigation(false);
     navigator.geolocation.clearWatch(nav.watch); if (nav.lock) nav.lock.release().catch(function () {});
     closeDrive();
-    var changed = nav.changed; nav = null; document.body.classList.remove('mp-nav'); $('mpNav').hidden = $('mpBar').hidden = $('navAhead').hidden = $('navAsk').hidden = $('navSpeed').hidden = $('navLimit').hidden = $('navCenter').hidden = true; closeSheet();
+    var changed = nav.changed; nav = null; document.body.classList.remove('mp-nav'); $('mpNav').hidden = $('mpBar').hidden = $('navLanes').hidden = $('navAhead').hidden = $('navAsk').hidden = $('navSpeed').hidden = $('navLimit').hidden = $('navCenter').hidden = true; closeSheet();
     if (!arrived) hush();
     if (changed) route(); else if (routes[chosen]) drawRoute(true);
   }
@@ -1138,9 +1218,13 @@
     var left = steps.slice(i).reduce(function (sum, s) { return sum + s.time; }, 0) + prev.time * Math.min(1, away / Math.max(1, nav.sum[next.at] - nav.sum[prev.at]));
     left += (r.hazards || []).reduce(function (sum, h) { return sum + h.delay * 60 * Math.max(0, Math.min(1, (h.until - nav.done) / Math.max(1, h.until - h.done))); }, 0);
     var see = shown(next), after = steps[i + 1];
-    $('navArrow').innerHTML = arrow(next.type); $('navDist').textContent = dist(away / 1000); $('navText').textContent = see.where || see.what;
+    $('navArrow').innerHTML = arrow(next); $('navDist').textContent = dist(away / 1000); $('navText').textContent = see.where || see.what;
     $('navWhat').textContent = see.where ? see.what : '';
-    $('navThen').innerHTML = after && next.length < .3 ? 'Danach ' + arrow(after.type) : '';
+    var then = after && after.type === 27 && next.ring ? steps[i + 2] : after, gap = then === after ? next.length : next.length + after.length;
+    $('navThen').innerHTML = then && gap < .3 ? 'Danach ' + arrow(then) : '';
+    /* The lanes as soon as it is time to change to the right one. */
+    var lanes = next.lanes && away < (nav.speed > 22 ? 2000 : nav.speed > 12 ? 1000 : 500) ? next.lanes : null, row = lanes ? laneRow(lanes) : '';
+    if (row !== nav.row) { nav.row = row; $('navLanes').innerHTML = row; $('navLanes').hidden = !row; if (lanes) $('navLanes').setAttribute('aria-label', laneText(lanes)); }
     $('navLeft').textContent = time(left); $('navInfo').textContent = dist((total - nav.done) / 1000) + ' · ' + clock(left);
     var status = dist(Math.ceil(away / 50) * .05) + ': ' + see.what + (see.where ? ', ' + see.where : '');
     if (APP && status !== nav.status) { nav.status = status; APP.status(status, 'Noch ' + time(left) + ', Ankunft ' + clock(left)); }
@@ -1150,7 +1234,7 @@
     var pace = prev.length * 1000 / Math.max(1, prev.time);
     if (nav.step !== i) {
       var marks = trip.mode === 'car' ? pace > 24 ? [2000, 500] : pace > 13 ? [1000, 300] : [500, 200] : [100];
-      nav.step = i; nav.marks = marks.filter(function (m) { return m <= away * 1.02; }).map(function (m, n) { return { at: m, text: sentence(next, m, n > 0) }; });
+      nav.step = i; drawTurns(); nav.marks = marks.filter(function (m) { return m <= away * 1.02; }).map(function (m, n) { return { at: m, text: sentence(next, m, n > 0) }; });
       nav.near = next.type === 27 && prev.length < .1 ? '' : order(next, after); nav.go = i > 1 && away > marks[0] + 500 ? onward(prev) : '';
       prepareSpeech([nav.go].concat(nav.marks.map(function (m) { return m.text; }), nav.near, after && order(after, steps[i + 2])));
     }
@@ -1164,8 +1248,11 @@
   }
   function reroute(text) {
     if (nav.busy || Date.now() - (nav.asked || 0) < 10000) return;
-    nav.busy = true; nav.asked = Date.now(); $('navText').textContent = text + ' …'; $('navWhat').textContent = $('navThen').textContent = ''; if (nav.last && nav.off) speak(LOST);
+    nav.busy = true; nav.asked = Date.now(); $('navText').textContent = text + ' …'; $('navWhat').textContent = $('navThen').textContent = ''; 
     var mine = nav, rest = nav.rest.slice(nav.passed || 0);
+    /* Mostly the new route is there at once. Then its directions are enough. */
+    function waiting() { return nav === mine && mine.busy; }
+    if (nav.last && nav.off) setTimeout(function () { if (waiting()) speak(LOST, 0, waiting); }, 2500);
     askRoute([me].concat(rest)).then(function (found) {
       if (nav !== mine) return;
       nav.busy = false; nav.passed = 0; nav.rest = rest; trip.stops = [me].concat(rest); routes = found; chosen = 0;

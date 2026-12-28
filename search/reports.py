@@ -100,6 +100,7 @@ def add(request, kind, lat, lng, heading=None):
         kind=kind, latitude=round(lat, 5), longitude=round(lng, 5), heading=heading,
         seen_at=now, expires_at=now + LIFETIME[kind])
     _first_vote(request, report)
+    cache.set(f"road:own:{report.pk}:{_sender(request)}", 1, 86400)
     return report
 
 
@@ -108,7 +109,14 @@ def _first_vote(request, report):
 
 
 def vote(request, report, there):
-    """Still there or gone. A report ends when as many people deny it as have confirmed it, at least two."""
+    """Still there or gone. A report ends when as many people deny it as have confirmed it, at least two.
+
+    Whoever sent it can take it back alone, as long as nobody else has confirmed it.
+    """
+    if not there and report.confirmations <= 1 and cache.get(f"road:own:{report.pk}:{_sender(request)}"):
+        report.expires_at = timezone.now()
+        report.save(update_fields=["expires_at"])
+        return report
     if not _first_vote(request, report):
         return report
     if there:

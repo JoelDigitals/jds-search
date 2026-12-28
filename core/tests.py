@@ -858,9 +858,11 @@ class SearchTests(JDSTestCase):
         code = ("from jds_search.wsgi import application as app\n"
                 "from django.test import Client\n"
                 "answer = Client().get('/static/css/style.css', secure=True)\n"
-                "print(answer.status_code, answer['Cache-Control'])")
+                "print(answer.status_code, answer['Cache-Control'])\n"
+                "print(Client().get('/login/', secure=True, headers={'host': 'mail.jds-search.de'})['Location'])")
         done = subprocess.run([sys.executable, "-c", code], env=env, cwd=settings.BASE_DIR, capture_output=True, text=True, timeout=60)
         self.assertIn("200 public, max-age=86400, stale-while-revalidate", done.stdout, done.stderr[-1500:])
+        self.assertIn("https://auth.jds-search.de/login/?next=https%3A%2F%2Fmail.jds-search.de%2F", done.stdout)
 
     @override_settings(PASSWORD_HASHERS=["core.hashers.SteadyPBKDF2PasswordHasher"])
     def test_login_keeps_other_devices_signed_in(self):

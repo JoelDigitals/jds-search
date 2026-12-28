@@ -248,6 +248,12 @@ class RoadReportTests(TestCase):
     def near(self):
         return self.client.get("/search/maps/reports/?box=50.9,6.9,51,7").json()["reports"]
 
+    def test_own_report_can_be_taken_back(self):
+        for ip, left in (("1.1.1.1", 0), ("2.2.2.2", 1)):
+            pk = self.send().json()["report"]["id"]
+            self.client.post(f"/search/maps/reports/{pk}/", {"there": "0"}, HTTP_X_FORWARDED_FOR=ip)
+            self.assertEqual(len(self.near()), left)
+
     def test_reports_show_up_where_they_are(self):
         self.assertEqual(self.send(heading="359.8").status_code, 200)
         self.assertEqual([(r["kind"], r["heading"]) for r in self.near()], [("accident", 0)])
@@ -270,7 +276,7 @@ class RoadReportTests(TestCase):
 
     def test_two_people_end_a_report(self):
         pk = self.send().json()["report"]["id"]
-        for ip, active in (("1.1.1.1", True), ("2.2.2.2", True), ("2.2.2.2", True), ("3.3.3.3", False)):
+        for ip, active in (("2.2.2.2", True), ("2.2.2.2", True), ("3.3.3.3", False)):
             answer = self.client.post(f"/search/maps/reports/{pk}/", {"there": "0"}, HTTP_X_FORWARDED_FOR=ip)
             self.assertEqual(answer.json()["active"], active)
         self.assertEqual(self.near(), [])

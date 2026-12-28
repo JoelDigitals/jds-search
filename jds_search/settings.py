@@ -125,7 +125,8 @@ INSTALLED_APPS = [
 ]
 
 # Sign-in pages move to this subdomain (e.g. auth.jds-search.de). Needs the shared cookies, so DJANGO_DEBUG=False.
-AUTH_HOST = "" if DEBUG else os.environ.get("AUTH_HOST", "").strip().lower()
+AUTH_HOST = "" if DEBUG else (
+    os.environ.get("AUTH_HOST", "").strip().lower() or (f"auth.{BASE_DOMAIN}" if os.environ.get("RENDER") else ""))
 
 # Tabs, app menu and tiles lead to these subdomains: names like "mail,maps", "*" for all, empty for none.
 # Also needs the shared cookies, otherwise visitors would be signed out on the way.
